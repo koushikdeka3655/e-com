@@ -52,7 +52,7 @@ import {
   suggestions,
   bindPin,
 } from "./catalog.js";
-import { cart, checkout, bindBag, bindCheckout, showBag, redraw, persist, wish, add, signIn } from "./bag.js";
+import { cart, checkout, bindBag, bindCheckout, showBag, redraw, persist, wish, add } from "./bag.js";
 import { price } from "./commerce.js";
 
 const mount = $("#app"),
@@ -348,11 +348,15 @@ async function render() {
         list.length ? grid(list) : empty("Save your favourites", "Use the heart on a product to find it here."),
       );
     } else if (route.startsWith("/admin")) {
-      if (s.profile?.role !== "admin")
-        html = s.user
-          ? empty("Access restricted", "Administrator permission required.", "/account", "My account")
-          : signIn();
-      else {
+      if (!s.user) {
+        const a = await account();
+        html = a.authScreen(false, true);
+        bind = a.bindAuth;
+      } else if (!s.profile) {
+        html = `<section class="empty"><h2>Could not verify access</h2><p>We couldn't load your account. Check your connection and try again.</p><button class="btn" data-reload>Try again</button><button class="under" data-switch-user>Switch account</button></section>`;
+      } else if (s.profile.role !== "admin") {
+        html = `<section class="empty"><h2>Access restricted</h2><p>${esc(s.user.email)} does not have administrator access.</p><button class="btn" data-switch-user>Switch account</button>${link("/account", "My account", "under")}</section>`;
+      } else {
         currentAdmin = await import("./admin.js");
         ({ html, bind } = await currentAdmin.admin(route));
       }
@@ -462,7 +466,10 @@ document.addEventListener("click", async (e) => {
       `<nav class="stack mobile-nav">${link("/shop", "Shop All")}${link("/shop?sort=new", "New Arrivals")}${categoryLinks()}${link("/story", "Our Story")}${link("/track-order", "Track Order")}${link("/account", "My Account")}${themeToggle()}</nav>`,
       "left drawer",
     );
-  else if ("logout" in d) {
+  else if ("switchUser" in d) {
+    await signOut(auth);
+    go("/admin");
+  } else if ("logout" in d) {
     await signOut(auth);
     go("/");
   } else if ("reset" in d) await (await account()).reset();
@@ -492,11 +499,7 @@ onAuthStateChanged(auth, async (user) => {
     try {
       const uid = user.uid,
         ref = doc(db, "users", uid);
-      const [profile, bag, wishes] = await Promise.all([
-        getDoc(ref),
-        getDoc(doc(db, "carts", uid)),
-        getDoc(doc(db, "wishlists", uid)),
-      ]);
+      const profile = await getDoc(ref);
       if (token !== generation) return;
       const data = profile.data() || {
         uid,
@@ -509,6 +512,28 @@ onAuthStateChanged(auth, async (user) => {
       if (!profile.exists()) await setDoc(ref, data);
       if (token !== generation) return;
       s.profile = data;
+      // A cart read failure must not discard the verified account role.
+      const updateRole = (profile) => {
+        if (token !== generation || profile?.role === s.profile?.role) return;
+        s.profile = profile || null;
+        if (location.pathname.startsWith("/admin")) close();
+        if (s.authReady && (location.pathname.startsWith("/admin") || location.pathname === "/account"))
+          render();
+      };
+      personal.push(
+        onSnapshot(
+          ref,
+          (snap) => {
+            if (!snap.metadata?.hasPendingWrites) updateRole(snap.data());
+          },
+          () => updateRole(null),
+        ),
+      );
+      const [bag, wishes] = await Promise.all([
+        getDoc(doc(db, "carts", uid)),
+        getDoc(doc(db, "wishlists", uid)),
+      ]);
+      if (token !== generation) return;
       const local = s.cart,
         dirty = local.length || s.wishlist.length;
       s.cart = bag.data()?.items || [];

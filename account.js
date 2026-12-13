@@ -53,9 +53,11 @@ export const next = () => {
     ? dest
     : "/account";
 };
-export function authScreen(register) {
+export function authScreen(register, staff = false) {
+  const adminLogin = !register && (staff || /^\/admin(?:[/?]|$)/.test(next()));
   return `<div class="auth"><img src="/portrait.webp" alt=""><div class="stack">
-    <span class="kicker">VELORA account</span><h1>${register ? "Join Velora" : "Welcome back"}</h1>
+    <span class="kicker">VELORA ${adminLogin ? "Studio" : "account"}</span><h1>${adminLogin ? "Admin sign in" : register ? "Join Velora" : "Welcome back"}</h1>
+    ${adminLogin ? "<p>Sign in with your store administrator account.</p>" : ""}
     <form class="stack" id="${register ? "register" : "login"}-form">
     ${register ? input("name", "Full name", "", "required autocomplete=name maxlength=120") : ""}
     ${input("email", "Email address", "", 'id="login-email" autocomplete=email required', "email")}
@@ -63,7 +65,7 @@ export function authScreen(register) {
     <button class="btn" type="submit">${register ? "Create account" : "Sign in"}</button></form>
     ${!register ? '<button class="under" data-reset>Forgot password?</button>' : ""}
     <button id="google" class="btn outline">Continue with Google</button>
-    ${link((register ? "/login" : "/register") + location.search, register ? "Already a member? Sign in" : "New here? Create an account", "under")}</div></div>`;
+    ${adminLogin ? link("/", "Back to the store", "under") : link((register ? "/login" : "/register") + location.search, register ? "Already a member? Sign in" : "New here? Create an account", "under")}</div></div>`;
 }
 export function bindAuth() {
   const f = $("#login-form,#register-form");
@@ -100,6 +102,7 @@ export function dashboard() {
       `<div class="account-layout"><aside class="stack">
     ${u.photo || s.user.photoURL ? `<img class="avatar" alt="Profile" src="${img(u.photo || s.user.photoURL)}">` : ""}
     <h2>${esc(u.name)}</h2><small>${esc(s.user.email)}</small>
+    ${u.role === "admin" ? link("/admin", "Admin Panel", "btn") : ""}
     ${link("/orders", "Order history")}${link("/wishlist", "Wishlist")}${link("/track-order", "Track order")}${link("/support", "Customer care")}
     <button data-reset>Reset password</button><button data-logout>Sign out</button></aside>
     <div class="stack"><h2>Personal details</h2>

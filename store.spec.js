@@ -157,6 +157,9 @@ test("registration, search, wishlist, dark theme, live stock", async ({ page }) 
 test("mobile admin, protected customer route and product edit", async ({ page }) => {
   await start(page, 320, "admin");
   await expect(page.locator("header a[href*='admin']")).toHaveCount(0);
+  await page.locator("#bottom a[href='/account']").click();
+  await page.getByRole("link", { name: "Admin Panel" }).click();
+  await expect(page.locator(".admin-sidebar")).toBeVisible();
   for (const section of [
     "",
     "/orders",
@@ -179,6 +182,28 @@ test("mobile admin, protected customer route and product edit", async ({ page })
   await page.locator("#prod-form button[type=submit]").click();
   await expect(page.locator("dialog")).toBeHidden();
   await expect(page.locator("tbody tr:first-child td").nth(3)).toHaveText("2");
+});
+test("admin sign-in, account switch and role changes", async ({ page }) => {
+  await start(page, 390);
+  await page.goto("/admin");
+  await expect(page.getByRole("heading", { name: "Admin sign in" })).toBeVisible();
+  await page.locator("#login-email").fill("shopper@example.test");
+  await page.locator("#login-password").fill("testpassword");
+  await page.locator("#login-form button").click();
+  await expect(page.getByText("Access restricted")).toBeVisible();
+  await page.getByRole("button", { name: "Switch account" }).click();
+  await expect(page.locator("#login-form")).toBeVisible();
+  await page.evaluate(() => window.updateFixture({ group: "users", id: "test" }, { role: "admin" }));
+  await page.locator("#login-email").fill("shopper@example.test");
+  await page.locator("#login-password").fill("testpassword");
+  await page.locator("#login-form button").click();
+  await expect(page.locator(".admin-sidebar")).toBeVisible();
+  await page.evaluate(() => window.updateFixture({ group: "users", id: "test" }, { role: "customer" }));
+  await expect(page.locator(".admin-sidebar")).toHaveCount(0);
+  await expect(page.getByText("Access restricted")).toBeVisible();
+  await page.locator("main a[href='/account']").click();
+  await expect(page.locator("#profile-form")).toBeVisible();
+  await expect(page.locator("a[href='/admin']")).toHaveCount(0);
 });
 test("fail closed, retry, coupon and access denial", async ({ page }) => {
   await start(page, 390, "customer");
