@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>VELORA — Modern E-Commerce Store</title>
+  <meta name="description" content="VELORA — Modern curated e-commerce store for everyday essentials." />
+  <meta name="theme-color" content="#191914" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" vite-ignore=""/>
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/storefront.css" />
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div class="topbar" id="store-announcement">
+    Complimentary Express Shipping on orders above ₹1,999 • Curated Craftsmanship
+  </div>
+
+  <header class="site-header">
+    <div class="v-wrap header-inner">
+      <div class="brand-group">
+        <button class="icon-btn mobile-menu-btn" id="open-drawer-btn" aria-controls="mobile-drawer" aria-label="Open menu">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20M2 12h20M2 19h15"/></svg>
+        </button>
+        <a href="#/" class="brand"><span id="brand-name">VELORA</span><span class="dot"></span></a>
+      </div>
+
+      <nav class="desktop-nav">
+        <a href="#/" class="nav-link" data-route="/">Home</a>
+        <div class="mega-trigger">
+          <a href="#/shop" class="nav-link" data-route="/shop">Shop <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></a>
+          <div class="mega-menu" id="mega-menu-cats">
+            <a href="#/shop" class="mega-item"><strong>All Products</strong></a>
+          </div>
+        </div>
+        <a href="#/track-order" class="nav-link" data-route="/track-order">Track Order</a>
+        <a href="#/admin" class="nav-link" id="nav-admin-link" style="display:none;" data-route="/admin">Admin</a>
+      </nav>
+
+      <div class="header-actions">
+        <a href="#/shop" class="icon-btn header-search-btn" title="Search Products" aria-label="Search">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="m16 16 5.5 5.5"/></svg>
+        </a>
+        <a href="#/wishlist" class="icon-btn" title="Wishlist" aria-label="Wishlist">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 3.5 12.5C-1.5 6.5 6 0 11 5l1 1 1-1c5-5 12.5 1.5 7.5 7.5Z"/></svg>
+          <span class="badge-count" id="wishlist-badge" style="display:none;">0</span>
+        </a>
+        <a href="#/cart" class="icon-btn" title="Cart" aria-label="Cart">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16l1 15H3L4 7ZM8 10V6a4 4 0 1 1 8 0v4"/></svg>
+          <span class="badge-count" id="cart-badge" style="display:none;">0</span>
+        </a>
+        <a href="#/login" class="btn btn-outline btn-sm" id="header-auth-btn">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="4.5"/><path d="M3.5 21a8.5 7 0 0 1 17 0"/></svg>
+          <span>Sign In</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <dialog class="mobile-drawer" id="mobile-drawer" aria-label="Main menu">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong class="brand" id="drawer-brand">VELORA</strong>
+      <button class="icon-btn" id="close-drawer-btn" aria-label="Close menu">✕</button>
+    </div>
+    <a href="#/">Home</a>
+    <a href="#/shop">Shop All</a>
+    <a href="#/cart">Shopping Cart</a>
+    <a href="#/wishlist">Wishlist</a>
+    <a href="#/orders">My Orders</a>
+    <a href="#/track-order">Track Order</a>
+    <a href="#/account">My Account</a>
+    <a href="#/admin" id="mobile-admin-link" style="display:none;">Admin Dashboard</a>
+  </dialog>
+
+  <main id="app"><noscript>Please enable JavaScript to shop at VELORA.</noscript></main>
+
+  <footer class="site-footer">
+    <div class="v-wrap">
+      <div class="footer-grid">
+        <div>
+          <div class="brand" style="color:#fff;margin-bottom:12px;"><span class="dot"></span><span id="footer-brand">VELORA</span></div>
+          <p style="font-size:0.88rem;color:#a8a49b;max-width:300px;">
+            Curated essentials crafted for modern everyday living. Shop with confidence and fast doorstep delivery.
+          </p>
+        </div>
+        <div>
+          <h4>Explore</h4>
+          <a href="#/shop">All Products</a>
+          <a href="#/wishlist">Wishlist</a>
+          <a href="#/cart">Shopping Bag</a>
+          <a href="#/track-order">Track Order</a>
+        </div>
+        <div>
+          <h4>Customer Care</h4>
+          <a href="#/account">My Account</a>
+          <a href="#/orders">Order History</a>
+          <a href="#/login">Sign In</a>
+          <a href="#/register">Create Account</a>
+        </div>
+        <div>
+          <h4>Newsletter</h4>
+          <p style="font-size:0.84rem;color:#a8a49b;margin-bottom:10px;">Subscribe for new drops and exclusive offers.</p>
+          <form id="newsletter-form" style="display:flex;gap:8px;">
+            <input type="email" id="newsletter-email" class="input" aria-label="Email address for newsletter" autocomplete="email" placeholder="you@example.com" required style="background:#22211e;border-color:#3a3833;color:#fff;" />
+            <button type="submit" class="btn btn-accent btn-sm">Join</button>
+          </form>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© <span id="year-now"></span> VELORA Commerce. All rights reserved.</span>
+        <span>Secure Checkout • Express Delivery</span>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast-stack" role="status" id="toast-stack"></div>
+  <div class="modal-backdrop" id="modal-backdrop">
+    <div class="modal-box" id="modal-box"></div>
+  </div>
+</body>
+</html>
