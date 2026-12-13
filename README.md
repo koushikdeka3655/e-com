@@ -1,38 +1,58 @@
 # VELORA
 
-[Vellor11 Blogspot store](https://vellor11.blogspot.com/) ka mobile-responsive Vite version. Is project mein storefront, account, cart, checkout, order tracking aur admin dashboard hain. Ye original Firebase project se connect hota hai. Local preview se submit kiya hua data bhi usi project mein ja sakta hai.
+The flat source project uses Vite, Firebase Authentication, Firestore, optional Firebase Storage and a second-generation HTTPS callable. It retains the existing Firebase project ID, account roles, products, categories, settings, carts, wishlists and order field names. The two campaign photographs are generated editorial artwork. Product photos always come from the catalog.
 
-## GitHub aur Vercel
+## Local and GitHub
 
-1. GitHub par empty repository banayein. **Upload files** kholkar `ecom` ke andar ki saari files ek saath select karein aur **Commit changes** karein. `index.html`, `package.json`, `app.js`, `store.jpg` aur `vercel.json` sab ek hi level par rahenge. ZIP ya alag folders ki zarurat nahi hai.
-2. [Vercel New Project](https://vercel.com/new) mein us repository ko import karein. Root directory project ki root hi rakhein. `vercel.json` mein Vite, `npm run build` aur `dist` configure hain. **Deploy** select karein.
-3. Google Sign-In ke liye [Firebase Console](https://console.firebase.google.com/) mein existing project kholein. **Authentication → Settings → Authorized domains** mein apna exact Vercel hostname add karein, jaise `your-store.vercel.app`. Is field mein `https://` ya path na likhein. Custom domain ke liye uska hostname bhi add karein.
-4. Admin account se `/#/admin/settings` mein shipping, tax, promo, coupon aur merchant UPI ID verify karein. `/#/admin/products` se categories aur products manage karein. Empty catalog mein launch message dikhega.
-5. Live orders lene se pehle test account par sign-in, cart, delivery charge aur order tracking check karein. Firestore rules mein admin permissions, customer records, receipts, prices aur stock updates ki access verify karein. Ye repo Firebase rules ya admin roles ko change nahi karta.
+Extract the ZIP first. Upload its **individual files** at the repository root, including package-lock.json, index.html, firebase.json and vercel.json. Keep environment files, credentials and node_modules out of Git. The source is flat. npm creates local folders for dependencies, reports and the production build.
 
-## Local preview
-
-GitHub upload ke liye ye step optional hai. Local preview ke liye files ki alag copy mein Node.js 24 aur npm ke saath commands chalayein. Isse us copy mein `node_modules` aur production build par `dist` folders banenge. Windows PowerShell mein zarurat ho to `npm` ki jagah `npm.cmd` use karein.
+Use Node 22.12+ and npm. Run the following in a working copy.
 
 ```sh
 npm ci
 npm run dev
-```
-
-Terminal mein diya gaya local URL kholein. Google Sign-In locally use karne ke liye Firebase mein `localhost` authorize karein.
-
-```sh
+npm test
 npm run build
 npm run preview
 ```
 
-## Configuration
+Browser tests use installed Chrome or Playwright Chromium when CI is set. They intercept the Firebase module and isolate test data. The production bundle contains no test catalog. To exercise the real SDK, Auth, Firestore rules and callable in isolated services, install Firebase CLI and a Java 21 runtime. Then run the following.
 
-- `firebase.js` mein existing [Firebase web configuration](https://firebase.google.com/docs/projects/api-keys) hai. Naya Firebase project use karne par ise replace karein. Private keys ya service-account JSON ko repository mein na rakhein.
-- Firestore ke `settings/store` document mein `upiId` ko priority milti hai. Optional fallback ke liye Vercel mein `VITE_MERCHANT_UPI_ID` set karke redeploy karein. Local use ke liye `.env.example` se `.env.local` banayein. Ye address customers ko dikhega. Dono blank hone par sirf COD available rahega.
-- UPI QR browser mein generate hota hai. Receipt aur uploaded photos compress hokar unke Firestore documents mein save hote hain. Multiple large product photos ke liye hosted HTTPS image URLs use karein. Purani ImgBB upload key is project mein use nahi hoti.
-- `store.jpg` original storefront ki [banner photo](https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=1400&q=82) hai. Custom banner aur store text admin settings se change ho sakte hain.
+```sh
+firebase emulators:exec --project demo-velora --only auth,firestore,functions "node emulator.test.js"
+```
 
-## Automated checks
+Expected denials are printed for attempted customer privilege changes, direct stock edits and direct order writes. The test checks these denials explicitly.
 
-`npm test` installed Chrome mein Playwright tests chalata hai. Test data local hai aur live orders ya payments create nahi hote. Tests 320, 360, 390, 768, 1024 aur 1440 px par browsing, filters, guest cart, sign-in, checkout, UPI QR aur admin layout cover karte hain.
+## Release sequence
+
+1. Confirm the target project, export or back up existing data and compare the live security rules with both rule files here. Merge any protections needed by unrelated apps sharing this project. The included rules deny access outside the listed collections. Review existing users with admin roles before enabling this build.
+2. Enable the required Firebase Auth providers for email/password and Google, and add your Vercel domain under authorized domains. Keep a trusted admin user in Firestore at `users/{uid}` with `role` set to `admin`. Assign that role from the Firebase console or a trusted server only. Use `/admin` after signing in. Customer navigation does not show an admin link.
+3. Enable Cloud Functions billing and required APIs for the existing project. The callable uses the runtime service identity. No service account JSON or private payment key belongs in Vite or this folder. The current public Firebase web identifiers remain in firebase.js. See [Firebase callable functions](https://firebase.google.com/docs/functions/callable) and [Firestore authorization](https://firebase.google.com/docs/firestore/security/rules-conditions).
+4. Test in a staging project with a matching client config and build catalog endpoint before production. For the named production project, coordinate the following commands with the frontend rollout during a maintenance window. The old checkout writes orders directly and will be refused by the new rules. The updated checkout requires the callable.
+
+```sh
+firebase login
+firebase deploy --project e-com-198fb --only functions:storeAction
+firebase deploy --project e-com-198fb --only firestore:rules
+```
+
+5. Storage is optional. Existing inline images and hosted HTTPS URLs still work. To enable catalog uploads to Storage, provision the existing bucket, review any other bucket paths, deploy the storage rules and set `VITE_CATALOG_STORAGE=true` in Vercel. Allow cross-service role checks when configuring the bucket. Verify upload and read permissions with customer and admin accounts. Leave this option disabled when using the compact Firestore images.
+
+```sh
+firebase deploy --project e-com-198fb --only storage
+```
+
+6. Import the repo in Vercel at its root. Use Vite, Node 22, `npm run build` and output `dist`. Set `SITE_URL` to the canonical HTTPS origin if it differs from the default. No payment secrets are required. Deploy a preview, refresh an internal URL and confirm old `#/shop` and `#/product/...` bookmarks. Promote only after checking authenticated flows. Legacy paths are converted to clean links.
+7. In Studio, review shipping charges, PIN coverage, GST, COD and the public merchant UPI ID under Store settings. Publish support details, privacy, returns, terms and social links. Configure campaigns under Homepage. In Products, set real categories, photos, prices, stock and merchandising flags. Blank sections and unapproved testimonials stay hidden. Existing reviews are retained and require moderation before publication. Review older documents for private fields before publishing them. Only new reviews tied to completed purchases are marked verified by the callable.
+8. Perform an authorized test order after deployment. Verify the approved merchant account, amount, receipt handling, order tracking, email reset links and all account roles. Review function logs, quotas, rules and backups. Do not leave the older direct-write checkout deployed under the new rules.
+
+## Operations and limits
+
+- Guests can browse, save favourites and keep a local bag. Checkout, coupon validation and order lookup require the account owner. Guest selections merge at sign-in.
+- The callable recalculates prices, discounts, GST and delivery, verifies quantities and stock across variants, and writes the order and clears the matching cart atomically. The same order ID can be retried safely. New orders are created before any UPI payment prompt. A failed request must be checked in order history before retrying.
+- UPI uses the store's public payment address. A reference or screenshot is never automatic proof of payment. Compare the bank credit with the order amount, merchant and reference before marking Verified. Pending UPI orders reserve stock. Reconcile abandoned orders manually and cancel only after checking for payment. Cancellation returns units to inventory once. Refund status records an external refund and does not move money. Card and net banking need a real merchant gateway and verified webhook before being offered.
+- Shipment tracking and invoices use the administrator's carrier, tracking number, ETA and protected invoice URL. No courier integration or automatic invoice generator is assumed. Newsletter signup stores consented email addresses, with no marketing mail sent automatically.
+- Archive and restore keep historical orders and customers available. Archiving a customer does not disable their Firebase login. Server-side authorization uses the trusted profile role. Avoid deleting records needed by historical orders.
+- Build-time SEO reads only public products and categories. Each build refreshes social previews, structured metadata, robots.txt and sitemap.xml. Rebuild after publishing catalog changes. Inventory updates on open pages use Firestore listeners. Offline builds with `SKIP_CATALOG=1` include core pages only. For external product previews prefer stable, public HTTPS images.
+- The client filters the loaded catalog and paginates displayed results. The management views read order and customer collections for reporting. Plan indexed server pagination and aggregates before a large catalog or high order volume. Use a separate staging project for load tests. Recheck Core Web Vitals with field traffic after launch.

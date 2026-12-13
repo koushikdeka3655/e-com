@@ -6,3 +6,4 @@ store.spec.js
 firebase.fixture.js
 playwright.config.js
 README.md
+*.test.js

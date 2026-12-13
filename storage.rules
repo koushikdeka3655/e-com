@@ -1,0 +1,11 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /catalog/{file} {
+      allow read: if true;
+      allow create: if request.auth != null &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        && request.resource.size < 3000000 && request.resource.contentType.matches('image/(jpeg|webp|png)');
+    }
+  }
+}

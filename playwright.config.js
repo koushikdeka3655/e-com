@@ -8,11 +8,11 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:5195",
     channel: process.env.CI ? undefined : "chrome",
-    reducedMotion: "reduce"
+    reducedMotion: "reduce",
   },
   webServer: {
     command: "npm run dev -- --host 127.0.0.1 --port 5195 --strictPort",
     url: "http://127.0.0.1:5195",
-    timeout: 60000
-  }
+    timeout: 60000,
+  },
 });

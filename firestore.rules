@@ -1,0 +1,46 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner(id) { return request.auth != null && request.auth.uid == id; }
+    function admin() {
+      return request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    function validProfile() {
+      let u = request.resource.data;
+      return u.name is string && u.name.size() <= 120 && u.addresses is list && u.addresses.size() <= 12
+        && u.get('phone','') is string && u.get('phone','').size() <= 20
+        && u.get('photo','') is string && u.get('photo','').size() < 250000;
+    }
+    match /users/{uid} {
+      allow read: if owner(uid) || admin();
+      allow create: if owner(uid) && request.resource.data.keys().hasOnly(['name','uid','email','role','addresses','createdAt'])
+        && request.resource.data.uid == uid && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role == 'customer' && validProfile();
+      allow update: if (owner(uid) && request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['name','phone','photo','addresses','updatedAt']) && validProfile())
+        || (admin() && resource.data.role == 'customer' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['archived']));
+    }
+    match /carts/{uid} {
+      allow read: if owner(uid);
+      allow create, update: if owner(uid) && request.resource.data.items is list && request.resource.data.items.size() <= 60;
+    }
+    match /wishlists/{uid} {
+      allow read: if owner(uid);
+      allow create, update: if owner(uid) && request.resource.data.productIds is list && request.resource.data.productIds.size() <= 500;
+    }
+    match /orders/{id} {
+      allow read: if admin() || owner(resource.data.userId);
+      allow update: if admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['archived']);
+    }
+    match /products/{id} { allow read: if true; allow write: if admin(); }
+    match /categories/{id} { allow read: if true; allow write: if admin(); }
+    match /settings/store { allow read: if true; allow write: if admin(); }
+    match /reviews/{id} {
+      allow read: if admin() || resource.data.approved == true;
+      allow update: if admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approved']);
+    }
+    match /coupons/{id} { allow read,write: if admin(); }
+    match /subscribers/{id} { allow read: if admin(); }
+  }
+}
