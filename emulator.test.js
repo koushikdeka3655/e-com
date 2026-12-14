@@ -1,6 +1,6 @@
 // Run only against a disposable demo project. No production credentials required.
 import { initializeApp, deleteApp } from "firebase/app";
-import { getFirestore, connectFirestoreEmulator, doc, setDoc, updateDoc, getDoc } from "firebase/firestore";
+import { getFirestore, connectFirestoreEmulator, doc, setDoc, updateDoc, getDoc, runTransaction } from "firebase/firestore";
 import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword } from "firebase/auth";
 import { initializeApp as initAdmin } from "firebase-admin/app";
 import { getFirestore as adminDb } from "firebase-admin/firestore";
@@ -203,6 +203,29 @@ try {
   await assert.rejects(b.invoke(collect), /unpaid/);
   assert.equal((await getDoc(codDoc)).data().paymentStatus, "Paid");
   console.log("PASS COD without UPI settings, concurrent retries, delivery and one-time admin collection");
+
+  // A fresh shopper keeps the stale-cart check independent of the checkout rate limit.
+  const shopper = await customer();
+  await db.doc("products/" + pid).update({ stock: 1 });
+  await setDoc(doc(shopper.client, "carts", shopper.uid), { items: single });
+  const removeProduct = (client) => runTransaction(client, async (tx) => {
+    const product = doc(client, "products", pid);
+    assert.equal((await tx.get(product)).data().stock, 1);
+    tx.delete(product);
+  });
+  await assert.rejects(removeProduct(shopper.client), { code: "permission-denied" });
+  const history = (await getDoc(owned)).data();
+  const currentReceipt = { ...read, proofId: newProof.proofId };
+  const paidProof = await a.invoke(currentReceipt);
+  await removeProduct(b.client);
+  assert.equal((await db.doc("products/" + pid).get()).exists, false);
+  assert.deepEqual((await getDoc(owned)).data(), history);
+  assert.equal((await getDoc(codDoc)).data().paymentStatus, "Paid");
+  assert.deepEqual(await a.invoke(currentReceipt), paidProof);
+  const stale = { ...cod, id: crypto.randomUUID() };
+  await assert.rejects(shopper.invoke(stale), /Check product and quantity/);
+  assert.equal((await db.doc("orders/" + stale.id).get()).exists, false);
+  console.log("PASS admin-only product deletion, preserved payments and stale-cart rejection");
 } finally {
   await Promise.all(apps.map(deleteApp));
   await db.terminate();

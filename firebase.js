@@ -79,6 +79,13 @@ export {
 };
 export { onSnapshot } from "firebase/firestore";
 const endpoint = "/api/store";
+const supportCodes = new Set([
+  "API_STARTUP",
+  "FIREBASE_CONFIG",
+  "FIRESTORE_ACCESS",
+  "IMAGE_PROCESSOR",
+  "UNAVAILABLE",
+]);
 
 // All privileged operations use the same authenticated server endpoint.
 // XHR exposes actual byte progress for receipt uploads.
@@ -93,14 +100,12 @@ async function storeRequest(action, data, user, onPercent) {
   if (user !== auth.currentUser) throw Error("Account changed. Reload the page and try again.");
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const retry = () =>
-      reject(
-        Error(
-          action === "proof"
-            ? "Could not confirm the upload. Check the order status before retrying. Do not pay again."
-            : "Could not reach the store. Check your internet connection and try again.",
-        ),
-      );
+    // Checkout adds its own linked order-history reminder in bag.js.
+    const fail = (message) => {
+      if (action === "proof") message += " Check your order status before retrying. Do not pay again.";
+      if (action === "manage") message += " Check the current order status before retrying.";
+      reject(Error(message));
+    };
     if (onPercent)
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable) onPercent(Math.floor((event.loaded * 100) / event.total));
@@ -110,22 +115,24 @@ async function storeRequest(action, data, user, onPercent) {
     xhr.setRequestHeader("Content-Type", "application/json");
     xhr.responseType = "json";
     xhr.timeout = action === "proof" ? 150000 : 60000;
-    xhr.onerror = xhr.onabort = xhr.ontimeout = retry;
+    xhr.onerror = () => fail("Could not reach the store. Check your internet connection.");
+    xhr.onabort = () => fail("The request was interrupted.");
+    xhr.ontimeout = () => fail("The store took too long to respond.");
     xhr.onload = () => {
       const { result, error } = xhr.response || {};
       if (xhr.status === 200 && result != null && (action !== "proof" || result.ok === true))
         return resolve(result);
-      if (xhr.status === 404 || xhr.status === 405 || (xhr.status === 200 && !xhr.response))
-        return reject(Error("Store API missing. Ask the store owner to deploy /api/store on Vercel."));
-      if (xhr.status === 503)
-        return reject(
-          Error(
-            "Store setup incomplete. Ask the owner to check Firebase credentials in Vercel and redeploy.",
-          ),
-        );
+      if (xhr.status >= 500) {
+        // A hosting failure can return HTML or text. Keep internal details private.
+        const code = supportCodes.has(error?.status) ? error.status : "HTTP " + xhr.status;
+        return fail("The store server could not complete the request. Contact support with code " + code + ".");
+      }
+      if (xhr.status === 404 || xhr.status === 405)
+        return fail("The store service is missing. Contact support with code HTTP " + xhr.status + ".");
       if (xhr.status === 413) return reject(Error("Upload too large. Crop the screenshot and try again."));
-      if (xhr.status < 500 && error?.message) return reject(Error(error.message));
-      retry();
+      if (xhr.status >= 400 && typeof error?.message === "string" && error.message)
+        return reject(Error(error.message));
+      fail("The store server returned an unexpected response. Please contact support.");
     };
     xhr.send(JSON.stringify({ data: { ...data, action } }));
   });

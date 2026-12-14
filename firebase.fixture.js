@@ -90,7 +90,11 @@ export function setDoc({ group, id }, data) {
   listeners.filter((x) => x.group === group).forEach((x) => x.listener());
 }
 export const updateDoc = setDoc;
-export const runTransaction = (_, fn) => fn({ get: getDoc, update: updateDoc });
+export function deleteDoc({ group, id }) {
+  delete docs[group][id];
+  listeners.filter((x) => x.group === group).forEach((x) => x.listener());
+}
+export const runTransaction = (_, fn) => fn({ get: getDoc, update: updateDoc, delete: deleteDoc });
 export const addDoc = (group, data) => setDoc({ group, id: crypto.randomUUID() }, data);
 export const uploadCatalog = (data) => data;
 export const updateProfile = () => {};

@@ -90,8 +90,9 @@ const header = () => {
 };
 function counts() {
   const qty = s.cart.reduce((sum, x) => sum + Number(x.qty), 0);
+  const saved = s.ready ? s.wishlist.filter(product).length : s.wishlist.length;
   $$('#cart-badge,[data-count="bag"]').forEach((el) => (el.textContent = qty || ""));
-  $$('#wishlist-badge,[data-count="heart"]').forEach((el) => (el.textContent = s.wishlist.length || ""));
+  $$('#wishlist-badge,[data-count="heart"]').forEach((el) => (el.textContent = saved || ""));
   $$("[data-wish]").forEach((el) => {
     const p = product(el.dataset.wish);
     if (p && s.wishlist.includes(p.id) !== (el.getAttribute("aria-pressed") === "true"))
@@ -637,6 +638,7 @@ for (const key of ["products", "categories", "reviews", "store"]) {
         const all = rows(snap);
         s[key] = all.filter((x) => !x.archived);
         if (key === "products" || key === "categories") s["all" + key] = all;
+        if (key === "products") window.dispatchEvent(new Event("productschange"));
       }
       ready.add(key);
       const wasReady = s.ready;

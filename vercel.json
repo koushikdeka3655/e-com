@@ -2,7 +2,11 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
   "builds": [
-    { "src": "functions.mjs", "use": "@vercel/node" },
+    {
+      "src": "store.cjs",
+      "use": "@vercel/node",
+      "config": { "helpers": false, "includeFiles": "node_modules/@img/sharp-wasm32/lib/*.wasm" }
+    },
     { "src": "package.json", "use": "@vercel/static-build", "config": { "distDir": "dist" } }
   ],
   "routes": [
@@ -16,7 +20,7 @@
       },
       "continue": true
     },
-    { "src": "/api/store", "dest": "/functions.mjs" },
+    { "src": "/api/store", "dest": "/store.cjs" },
     { "src": "/assets/(.*)", "headers": { "Cache-Control": "public,max-age=31536000,immutable" }, "continue": true },
     { "src": "/(.*)\\.webp", "headers": { "Cache-Control": "public,max-age=3600,stale-while-revalidate=86400" }, "continue": true },
     { "handle": "filesystem" },

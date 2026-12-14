@@ -2,7 +2,7 @@
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
-import handler from "./functions.mjs";
+import handler from "./store.cjs";
 assert.equal(process.env.GCLOUD_PROJECT, "demo-velora");
 assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, "127.0.0.1:9099");
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:8180");

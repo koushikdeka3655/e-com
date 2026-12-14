@@ -1,6 +1,5 @@
 import { HttpsError } from "./api-errors.mjs";
 import { randomUUID, createHash } from "node:crypto";
-import sharp from "sharp";
 import { check } from "./commerce.js";
 
 // The browser compresses larger screenshots before base64 transport.
@@ -25,6 +24,19 @@ export async function normalizeReceipt(encoded) {
       /^52494646.{8}57454250$/.test(signature),
     imageError,
   );
+  // Loading platform-specific codecs must never block orders, COD, status
+  // reads or QR generation. Sharp also tries its WASM backend when installed.
+  let sharp;
+  try {
+    ({ default: sharp } = await import("sharp"));
+    if (typeof sharp !== "function") throw new Error("Invalid image processor");
+  } catch (error) {
+    console.error("Receipt image processor unavailable", error.code || error.name);
+    throw new HttpsError(
+      "image-processor",
+      "Screenshot processing is temporarily unavailable. Keep your receipt and try uploading later. Do not pay again.",
+    );
+  }
   try {
     const image = sharp(bytes, { failOn: "warning", limitInputPixels: 25000000 });
     const meta = await image.metadata();

@@ -1,3 +1,78 @@
+.product-identity,
+.product-actions,
+.delete-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.product-identity,
+.product-table td {
+  overflow-wrap: anywhere;
+}
+.product-identity img {
+  flex: none;
+  width: 54px;
+  height: 66px;
+  object-fit: cover;
+  margin: 0;
+}
+.product-actions,
+.delete-actions {
+  flex-wrap: wrap;
+}
+.product-actions .under {
+  margin: 0;
+  min-height: 44px;
+  min-width: 44px;
+}
+.product-actions [data-delete-product] {
+  color: var(--error);
+}
+.delete-actions .btn {
+  flex: 1 0 auto;
+}
+.delete-actions [type="submit"] {
+  background: var(--error);
+  border-color: var(--error);
+  color: var(--bg);
+}
+/* Keep all three actions visible without swiping the table sideways. */
+@media (max-width: 760px), (min-width: 901px) and (max-width: 1100px) {
+  .product-table,
+  .product-table tbody {
+    display: block;
+  }
+  .product-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .product-table tbody tr {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 10px 14px;
+    padding: 16px 16px 6px;
+    border-bottom: 1px solid var(--line);
+  }
+  .product-table td {
+    padding: 0;
+    border: 0;
+  }
+  .product-table td:first-child,
+  .product-table td:last-child {
+    grid-column: 1 / -1;
+  }
+  .product-table td:nth-child(4)::before {
+    content: "Stock ";
+    color: var(--muted);
+  }
+  .product-actions {
+    justify-content: space-between;
+    border-top: 1px solid var(--line);
+  }
+}
 .payment-list {
   display: grid;
   gap: 12px;

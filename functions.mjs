@@ -1,38 +1,83 @@
-import { cert, initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
-import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { HttpsError } from "./api-errors.mjs";
 import { createHash } from "node:crypto";
 import { address, check, serves, quote, stages, validId } from "./commerce.js";
 import { submitReceipt, readReceipt } from "./receipts.mjs";
 
-// Loaded once per Vercel instance, never imported by the storefront.
-let db, auth;
-function connect() {
-  if (db) return;
+// Parse only server-side configuration. Vercel and dotenv can preserve
+// escaped newlines differently when pasting a multi-line service key.
+function configuration() {
+  if (
+    !process.env.VERCEL &&
+    process.env.GCLOUD_PROJECT === "demo-velora" &&
+    process.env.FIREBASE_AUTH_EMULATOR_HOST === "127.0.0.1:9099" &&
+    process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:8180"
+  )
+    return null;
+  if (process.env.FIREBASE_AUTH_EMULATOR_HOST || process.env.FIRESTORE_EMULATOR_HOST)
+    throw new HttpsError("firebase-config", "Remove emulator settings from production.");
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT?.trim();
+  if (!raw)
+    throw new HttpsError(
+      "firebase-config",
+      "Set FIREBASE_SERVICE_ACCOUNT in the server environment and redeploy.",
+    );
+  let key;
   try {
-    const local =
-      !process.env.VERCEL &&
-      process.env.GCLOUD_PROJECT === "demo-velora" &&
-      process.env.FIREBASE_AUTH_EMULATOR_HOST === "127.0.0.1:9099" &&
-      process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:8180";
-    let options;
-    if (local) {
-      options = { projectId: "demo-velora" };
-    } else {
-      if (process.env.FIREBASE_AUTH_EMULATOR_HOST || process.env.FIRESTORE_EMULATOR_HOST)
-        throw Error("Unexpected emulator setting");
-      const credentials = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || "{}");
-      if (credentials.project_id !== "e-com-198fb") throw Error("Wrong Firebase project");
-      options = { projectId: credentials.project_id, credential: cert(credentials) };
-    }
-    const app = initializeApp(options);
-    auth = getAuth(app);
-    db = getFirestore(app);
+    key = JSON.parse(raw);
+    if (typeof key === "string") key = JSON.parse(key);
   } catch {
-    throw new HttpsError("unavailable", "The store's Firebase server credentials are not configured.");
+    throw new HttpsError("firebase-config", "Check the server service account JSON format.");
+  }
+  if (key?.project_id !== "e-com-198fb" || typeof key.private_key !== "string" || !key.client_email)
+    throw new HttpsError("firebase-config", "Check the service account project and required fields.");
+  return {
+    projectId: key.project_id,
+    clientEmail: key.client_email,
+    privateKey: key.private_key.replaceAll("\\n", "\n"),
+  };
+}
+
+let db, auth, FieldValue, connecting;
+async function initializeStore() {
+  const key = configuration();
+  const [appModule, authModule, firestoreModule] = await Promise.all([
+    import("firebase-admin/app"),
+    import("firebase-admin/auth"),
+    import("firebase-admin/firestore"),
+  ]).catch((error) => {
+    console.error("Firebase SDK loading failed", error.code || error.name);
+    throw new HttpsError("api-startup", "Firebase server SDK unavailable. Check the deployment.");
+  });
+  let options;
+  try {
+    options = key
+      ? { projectId: key.projectId, credential: appModule.cert(key) }
+      : { projectId: "demo-velora" };
+  } catch {
+    throw new HttpsError(
+      "firebase-config",
+      "Check the service account key format in the server environment.",
+    );
+  }
+  try {
+    const app =
+      appModule.getApps().find((a) => a.name === "velora") || appModule.initializeApp(options, "velora");
+    auth = authModule.getAuth(app);
+    FieldValue = firestoreModule.FieldValue;
+    db = firestoreModule.initializeFirestore(app, { preferRest: Boolean(key) });
+  } catch (error) {
+    console.error("Store initialization failed", error.code || error.name);
+    throw new HttpsError("api-startup", "Check the Firestore server dependencies.");
   }
 }
+function connect() {
+  // Share initialization across concurrent invocations, including cold starts.
+  return (connecting ??= initializeStore().catch((error) => {
+    connecting = undefined;
+    throw error;
+  }));
+}
+
 const stamp = () => FieldValue.serverTimestamp();
 const hash = (x) => createHash("sha256").update(x).digest("hex");
 const ref = (group, id) => {
@@ -300,6 +345,10 @@ const statuses = {
   "permission-denied": 403,
   "resource-exhausted": 429,
   unavailable: 503,
+  "api-startup": 503,
+  "firebase-config": 503,
+  "firestore-access": 503,
+  "image-processor": 503,
   internal: 500,
 };
 async function parseRequest(req) {
@@ -326,7 +375,7 @@ async function parseRequest(req) {
 let nextCheck = 0,
   readiness;
 async function checkStore() {
-  connect();
+  await connect();
   if (Date.now() >= nextCheck) {
     nextCheck = Date.now() + 300000;
     readiness = ref("settings", "store")
@@ -336,7 +385,7 @@ async function checkStore() {
   }
   if (!(await readiness)) {
     nextCheck = Math.min(nextCheck, Date.now() + 30000);
-    throw new HttpsError("unavailable", "Check Firestore access and store settings.");
+    throw new HttpsError("firestore-access", "Check Firestore access and store settings.");
   }
 }
 
@@ -362,7 +411,7 @@ export default async function handler(req, res) {
     }
     const d = (await parseRequest(req))?.data;
     check(d && typeof d.action === "string", "Missing action.");
-    connect();
+    await connect();
     let token;
     if (d.action !== "subscribe") {
       const bearer = /^Bearer ([^\s]+)$/.exec(req.headers.authorization || "");
@@ -380,6 +429,8 @@ export default async function handler(req, res) {
   } catch (error) {
     let failure = error;
     if (error instanceof RangeError) failure = new HttpsError("failed-precondition", error.message);
+    if ([7, 16, "PERMISSION_DENIED", "UNAUTHENTICATED"].includes(error.code))
+      failure = new HttpsError("firestore-access", "Check the store database permissions.");
     if (!(failure instanceof HttpsError)) {
       console.error("Store request failed", error.code || error.name);
       failure = new HttpsError("internal", "Store request failed. Check the order before retrying.");

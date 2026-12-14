@@ -33,9 +33,12 @@ export const lines = () =>
     variant,
     ...(selection ? { selection } : {}),
   }));
-const subtotal = () =>
-  Math.round(s.cart.reduce((n, item) => n + price(product(item.productId) || item) * item.qty, 0) * 100) /
-  100;
+// Keep unavailable items removable without counting a stale or missing price.
+const lineAmount = (item) => {
+  const p = product(item.productId);
+  return p ? price(p) * item.qty : 0;
+};
+const subtotal = () => Math.round(s.cart.reduce((n, item) => n + lineAmount(item), 0) * 100) / 100;
 const used = (id) => s.cart.filter((i) => i.productId === id).reduce((n, i) => n + Number(i.qty), 0);
 let writing = Promise.resolve();
 export async function persist() {
@@ -103,7 +106,7 @@ function summary(checkout = false) {
   const row = (k, v) => `<div class="between"><span>${esc(k)}</span><span>${v}</span></div>`;
   const gap = threshold - t.subtotal;
   return `<div class="summary stack"><h2>Order summary</h2>
-  ${checkout ? s.cart.map((i) => row((product(i.productId)?.title || "Unavailable") + " " + (i.variant || "") + " × " + i.qty, money(price(product(i.productId) || i) * i.qty))).join("") : ""}
+  ${checkout ? s.cart.map((i) => row((product(i.productId)?.title || "Unavailable") + " " + (i.variant || "") + " × " + i.qty, product(i.productId) ? money(lineAmount(i)) : "—")).join("") : ""}
   ${threshold > 0 && s.method === "standard" ? `<div><small>${gap > 0 ? money(gap) + " to complimentary shipping" : "Complimentary shipping unlocked"}</small><progress aria-label="Free shipping" max="${threshold}" value="${Math.min(threshold, t.subtotal)}"></progress></div>` : ""}
   ${s.coupon ? `<button class="under" data-remove-code>${esc(s.coupon.code)} ×</button>` : `<form id="coupon" class="row"><input aria-label="Coupon code" placeholder="Coupon code" name="code" maxlength="40" required><button class="under">Apply</button></form>`}
   ${row("Subtotal", money(t.subtotal))}${t.discount ? row("Discount", "−" + money(t.discount)) : ""}${row("Shipping", money(t.shipping))}${row("GST (" + Number(s.store.gstPercent ?? 18) + "%)", money(t.gst))}
@@ -118,7 +121,7 @@ export function cart(drawer = false) {
       return `<article class="cart-item" data-index="${i}">${pic(p || item)}
     <div class="stack"><div>${p ? link(productURL(p), p.title) : "Item unavailable"}<small>${esc(item.variant)}</small></div>
     <div class="between"><div class="quantity">${button("minus", "Decrease quantity", `data-step="-1" ${item.qty <= 1 ? "disabled" : ""}`)}<span>${Number(item.qty)}</span>${button("plus", "Increase quantity", `data-step="1" ${!p || used(p.id) >= p.stock ? "disabled" : ""}`)}</div>
-    <strong>${money(price(p || item) * item.qty)}</strong></div>
+    <strong>${p ? money(lineAmount(item)) : "—"}</strong></div>
     <div class="row"><button class="under" data-drop>Remove</button>${p ? '<button class="under" data-later>Save for later</button>' : ""}</div></div></article>`;
     })
     .join("")}</div>

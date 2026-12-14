@@ -228,6 +228,79 @@ test("mobile admin, protected customer route and product edit", async ({ page })
   await expect(page.locator("dialog")).toBeHidden();
   await expect(page.locator("tbody tr:first-child td").nth(3)).toHaveText("2");
 });
+test("mobile admin can cancel or permanently delete a product", async ({ page }) => {
+  await start(page, 320, "admin");
+  await page.goto("/admin/products");
+  const remove = page.locator('button[data-delete-product="p0"]');
+  const dialog = page.locator("#overlay");
+  const title = "Natural linen shirt in soft ivory";
+  const productExists = () =>
+    page.evaluate(async () => {
+      const { db, doc, getDoc } = await import("/firebase.js");
+      return (await getDoc(doc(db, "products", "p0"))).exists();
+    });
+  await expect(remove).toHaveText("Delete");
+  // Check positions before Playwright can scroll the actions into view on click.
+  for (const action of [page.locator('[data-edit-prod="p0"]'), page.locator('[data-archive="p0"]'), remove]) {
+    await expect(action).toBeVisible();
+    expect(
+      await action.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= document.documentElement.clientWidth;
+      }),
+    ).toBe(true);
+  }
+  await remove.click();
+  await expect(dialog).toContainText(title);
+  await fits(page, "delete product confirmation");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(remove).toBeVisible();
+  expect(await productExists()).toBe(true);
+  await page.evaluate(() =>
+    window.updateFixture(
+      { group: "carts", id: "test" },
+      { items: ["p0", "p1"].map((productId) => ({ productId, qty: 1, variant: "M" })) },
+    ),
+  );
+  await remove.click();
+  await dialog.getByRole("button", { name: "Delete product", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(remove).toHaveCount(0);
+  await expect(page.locator("#records")).not.toContainText(title);
+  await expect(page.locator('button[data-delete-product="p1"]')).toBeVisible();
+  expect(await productExists()).toBe(false);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("navigate", { detail: "/cart" })));
+  const missing = page.locator(".cart-item").filter({ hasText: /unavailable/i });
+  await expect(missing).toBeVisible();
+  await expect(page.locator(".cart-layout")).not.toContainText(/NaN|Infinity|undefined/);
+  await expect(page.locator('.summary a[href="/checkout"]')).toHaveCount(0);
+  await missing.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.locator(".cart-item")).toHaveText([/Linen tote 1/]);
+  await expect(page.locator(".summary strong")).toContainText("₹1,002");
+  await expect(page.locator('.summary a[href="/checkout"]')).toBeVisible();
+});
+test("admin must review changes before deleting an archived listing", async ({ page }) => {
+  await start(page, 1280, "admin");
+  await page.goto("/admin/products");
+  const remove = page.locator('[data-delete-product="p0"]');
+  const confirm = page.locator("#delete-product button[type=submit]");
+  await page.locator('[data-archive="p0"]').click();
+  await expect(remove).toHaveCount(0);
+  await page.locator('[name="archive"]').check();
+  await page.locator("#find").fill("linen shirt");
+  await remove.click();
+  await page.evaluate(() => window.updateFixture({ group: "products", id: "p0" }, { stock: 3 }));
+  await confirm.click();
+  await expect(page.getByText(/This product changed/)).toBeVisible();
+  await expect(remove).toBeVisible();
+  await remove.click();
+  await expect(page.locator("#delete-product")).toContainText("3 in stock");
+  await confirm.click();
+  await expect(remove).toHaveCount(0);
+  await expect(page.locator('[name="archive"]')).toBeChecked();
+  await expect(page.locator("#find")).toHaveValue("linen shirt");
+});
 test("admin sign-in, account switch and role changes", async ({ page }) => {
   await start(page, 390);
   await page.goto("/admin");

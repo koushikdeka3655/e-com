@@ -90,8 +90,8 @@ const fetchAll = async (group) =>
   rows(await getDocs(collection(db, group))).sort(
     (a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0),
   );
-const table = (heads, data) =>
-  `<div class="table-wrap"><table><thead><tr>${heads.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>${data.map((r) => `<tr>${r.map((x) => `<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>${!data.length ? "<p>No records in this view.</p>" : ""}</div>`;
+const table = (heads, data, cls = "") =>
+  `<div class="table-wrap"><table class="${cls}"><thead><tr>${heads.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>${data.map((r) => `<tr>${r.map((x) => `<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>${!data.length ? "<p>No records in this view.</p>" : ""}</div>`;
 const isClosed = (o) => ["Cancelled", "Refunded"].includes(o.status);
 const actual = (o) => !isClosed(o) && ["Verified", "Payment Verified", "Paid"].includes(o.paymentStatus);
 const needsReview = (o) =>
@@ -379,6 +379,68 @@ function editor(type, x = {}) {
     });
   };
 }
+function confirmProductDeletion(p, onDone) {
+  const uid = s.user?.uid;
+  modal(
+    "Delete product?",
+    `<form class="stack" id="delete-product">
+      <div class="product-identity">${pic(p)}<div><strong>${esc(p.title)}</strong>
+        <small>${esc(p.categoryName)} · ${money(p.price)} · ${Number(p.stock)} in stock</small></div>
+      </div>
+      <p>This permanently removes the product from your store. Existing orders and payments will stay on record.
+        ${p.archived ? "You won't be able to restore it." : "To hide it temporarily, use Archive instead."}</p>
+      <div class="delete-actions">
+        <button type="button" class="btn outline" data-close autofocus>Cancel</button>
+        <button type="submit" class="btn">Delete product</button>
+      </div>
+    </form>`,
+  );
+  const form = $("#delete-product");
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    busy(form, async () => {
+      if (!uid || s.user?.uid !== uid || s.profile?.role !== "admin") throw Error("Administrator access required.");
+      const ref = doc(db, "products", p.id);
+      const submit = $('button[type="submit"]', form);
+      const dismiss = $$("#overlay [data-close]");
+      dismiss.forEach((button) => (button.disabled = true));
+      submit.textContent = "Deleting…";
+      let result;
+      try {
+        // Never remove a listing that changed while the confirmation was open.
+        result = await runTransaction(db, async (tx) => {
+          const snapshot = await tx.get(ref);
+          if (!snapshot.exists()) return "missing";
+          const current = snapshot.data();
+          if (
+            ["title", "price", "stock", "archived", "slug"].some((k) => current[k] !== p[k]) ||
+            current.updatedAt?.seconds !== p.updatedAt?.seconds ||
+            current.updatedAt?.nanoseconds !== p.updatedAt?.nanoseconds
+          )
+            return "changed";
+          tx.delete(ref);
+          return "deleted";
+        });
+      } catch (error) {
+        throw Error(
+          error.code === "permission-denied"
+            ? "Only administrators can delete products. Check your access."
+            : "Could not confirm deletion. Reload Products and check before retrying.",
+        );
+      } finally {
+        dismiss.forEach((button) => (button.disabled = false));
+        submit.textContent = "Delete product";
+      }
+      if (s.user?.uid !== uid || s.profile?.role !== "admin") return;
+      if (form.isConnected) close();
+      if (result === "changed") {
+        return toast("This product changed. Review it before deleting.");
+      }
+      onDone();
+      toast(result === "deleted" ? "Product deleted." : "This product was already deleted.");
+    });
+  };
+}
 function paymentList(orders) {
   if (!orders.length) return '<p class="panel-box">No payments in this view.</p>';
   return `<div class="payment-list">${orders
@@ -581,12 +643,14 @@ function records(page, data) {
     return table(
       ["Product", "Category", "Price", "Stock", "Actions"],
       data.map((p) => [
-        pic(p) + esc(p.title),
+        `<div class="product-identity">${pic(p)}<strong>${esc(p.title)}</strong></div>`,
         esc(p.categoryName),
         money(p.price),
         Number(p.stock),
-        edit(p.id) + " " + archive(p),
+        `<div class="product-actions">${edit(p.id)}${archive(p)}
+          <button type="button" class="under" data-delete-product="${esc(p.id)}">Delete</button></div>`,
       ]),
+      "product-table",
     );
   if (page === "categories")
     return table(
@@ -726,6 +790,15 @@ export async function admin(route) {
         $("#records").innerHTML = `<p role="status">${filtered.length} records</p>` + records(page, filtered);
       }
       $$("#find,#filter,[name=archive]").forEach((el) => (el.oninput = draw));
+      if (page === "products") {
+        // Reuse the storefront subscription, retaining the active search and archive filter.
+        const sync = () => {
+          data = s.allproducts;
+          draw();
+        };
+        window.addEventListener("productschange", sync);
+        watchPage(() => window.removeEventListener("productschange", sync));
+      }
       if (create) $("#create").onclick = () => editor(group);
       if ($("#bulk"))
         $("#bulk").onclick = async () => {
@@ -742,7 +815,15 @@ export async function admin(route) {
       $("#records").onclick = async (e) => {
         const b = e.target.closest("button");
         if (!b) return;
-        const x = data.find((r) => r.id === (b.dataset.editProd || b.dataset.archive));
+        const x = data.find((r) => r.id === (b.dataset.editProd || b.dataset.archive || b.dataset.deleteProduct));
+        if (!x) return;
+        if (page === "products" && b.dataset.deleteProduct) {
+          return confirmProductDeletion(x, () => {
+            if (!b.isConnected) return;
+            data = data.filter((row) => row.id !== x.id);
+            draw();
+          });
+        }
         if (b.dataset.archive) {
           if (page === "categories" && !x.archived && s.products.some((p) => p.categorySlug === x.slug))
             return toast("Move products to another category first.");
