@@ -1,6 +1,10 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    // The callable writes normalized images and authorizes each preview.
+    match /payment-proofs/{path=**} {
+      allow read, write: if false;
+    }
     match /catalog/{file} {
       allow read: if true;
       allow create: if request.auth != null &&

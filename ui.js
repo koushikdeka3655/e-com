@@ -174,3 +174,13 @@ export function compressImageFile(file, maxWidth = 1200, quality = 0.82) {
     reader.readAsDataURL(file);
   });
 }
+
+// Subscriptions and object URLs belong to one mounted route and account.
+const cleanups = new Set();
+export function watchPage(dispose) {
+  cleanups.add(dispose);
+}
+export function clearPage() {
+  for (const dispose of cleanups) dispose();
+  cleanups.clear();
+}

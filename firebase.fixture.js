@@ -24,7 +24,9 @@ const docs = {
   settings: {
     store: {
       upiId: "test@example",
+      merchantName: "Studio & Co",
       shippingCharge: 99,
+      expressCharge: 150,
       gstPercent: 18,
       freeShippingThreshold: 1000,
       pincodes: ["700001"],
@@ -56,23 +58,32 @@ export const createUserWithEmailAndPassword = signInWithEmailAndPassword;
 export const signOut = () => onUser(null);
 export const collection = (_, group) => group;
 export const doc = (_, group, id) => ({ group, id });
-export const query = (group) => group;
-export const where = () => null;
+export const query = (group, filter) => ({ group, filter });
+export const where = (field, _, value) => (row) => row[field] === value;
 export const serverTimestamp = () => ({ seconds: Date.now() / 1000 });
 export function getDoc({ group, id }) {
   const value = docs[group][id];
   return { id, exists: () => Boolean(value), data: () => structuredClone(value) };
 }
-export function getDocs(group) {
-  const list = Object.keys(docs[group]).map((id) => getDoc({ group, id }));
+export function getDocs(ref) {
+  const group = ref.group || ref;
+  const list = Object.keys(docs[group])
+    .filter((id) => !ref.filter || ref.filter(docs[group][id]))
+    .map((id) => getDoc({ group, id }));
   return { docs: list, size: list.length, empty: !list.length };
 }
-export function onSnapshot(ref, fn) {
-  const listener = () => fn(typeof ref === "string" ? getDocs(ref) : getDoc(ref));
+export function onSnapshot(ref, fn, next) {
+  if (typeof fn !== "function") fn = next;
+  const listener = () => {
+    if (listeners.includes(row)) fn(ref.id ? getDoc(ref) : getDocs(ref));
+  };
   const row = { group: ref.group || ref, listener };
   listeners.push(row);
   queueMicrotask(listener);
-  return () => listeners.splice(listeners.indexOf(row), 1);
+  return () => {
+    const i = listeners.indexOf(row);
+    if (i !== -1) listeners.splice(i, 1);
+  };
 }
 export function setDoc({ group, id }, data) {
   docs[group][id] = { ...docs[group][id], ...data };
@@ -89,15 +100,61 @@ export const signInWithPopup = signInWithEmailAndPassword;
 export function writeBatch() {
   throw Error("Unexpected write batch");
 }
+const proofs = new Map();
+export async function submitProof(id, file, utr, onPercent) {
+  const order = docs.orders[id];
+  if (
+    order.userId !== user.uid ||
+    order.paymentMethod !== "UPI" ||
+    !["Awaiting payment", "Rejected"].includes(order.paymentStatus)
+  )
+    throw Error("Cannot submit proof.");
+  if (sessionStorage.getItem("fail")) throw Error("Service unavailable.");
+  onPercent(50);
+  if (sessionStorage.getItem("holdProof")) await new Promise((resolve) => (window.resumeProof = resolve));
+  const proofId = crypto.randomUUID();
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+  proofs.set(proofId, data);
+  onPercent(100);
+  setDoc(
+    { group: "orders", id },
+    {
+      paymentStatus: "Pending Verification",
+      paymentSubmittedAt: serverTimestamp(),
+      rejectionReason: null,
+      utrNumber: utr,
+      proofId,
+    },
+  );
+  return { ok: true };
+}
+export async function receiptUrl(order) {
+  return proofs.get(order.proofId) || order.paymentScreenshot;
+}
 export async function call(action, d) {
   if (sessionStorage.getItem("fail")) throw Error("Service unavailable.");
   if (action === "subscribe") return { ok: true };
-  if (action === "proof") {
-    setDoc({ group: "orders", id: d.id }, { paymentStatus: "Pending Verification" });
-    return { ok: true };
-  }
   if (action === "manage") {
-    setDoc({ group: "orders", id: d.id }, d);
+    if (docs.users.test.role !== "admin") throw Error("Administrator access required.");
+    const order = docs.orders[d.id];
+    const ref = { group: "orders", id: d.id };
+    if (!d.decision) setDoc(ref, { status: d.status });
+    else if (d.decision === "Collected") {
+      if (order.paymentMethod !== "COD" || order.status !== "Delivered") throw Error("Not delivered.");
+      setDoc(ref, { paymentStatus: "Paid" });
+    } else {
+      if (order.paymentStatus !== "Pending Verification" || d.proofId !== order.proofId)
+        throw Error("Unexpected payment decision.");
+      if (d.decision === "Verified") setDoc(ref, { paymentStatus: "Payment Verified", status: "Processing" });
+      else if (d.decision === "Rejected" && d.reason)
+        setDoc(ref, { paymentStatus: "Rejected", rejectionReason: d.reason });
+      else throw Error("Missing decision or reason.");
+    }
     return { ok: true };
   }
   if (!["quote", "place"].includes(action)) throw Error("Unexpected action.");
@@ -111,15 +168,22 @@ export async function call(action, d) {
     d.method,
   );
   if (action === "quote") return { ...amounts, ...coupon };
+  if (docs.orders[d.id]) return docs.orders[d.id];
+  if (amounts.totalAmount !== d.expected) throw Error("Order total changed.");
+  const upi = d.paymentMethod === "UPI";
   const order = {
     ...d,
     ...amounts,
     userId: user.uid,
+    userEmail: user.email,
+    createdAt: serverTimestamp(),
     status: "Pending",
-    upiId: "test@example",
-    paymentStatus: d.paymentMethod === "UPI" ? "Awaiting payment" : "Cash on Delivery",
+    upiId: upi ? docs.settings.store.upiId : null,
+    merchantName: upi ? docs.settings.store.merchantName : null,
+    paymentStatus: upi ? "Awaiting payment" : "Unpaid – Cash on Delivery",
   };
   setDoc({ group: "orders", id: d.id }, order);
+  setDoc({ group: "carts", id: user.uid }, { items: [] });
   return order;
 }
 window.updateFixture = setDoc;

@@ -6,12 +6,10 @@ import {
   link,
   productURL,
   pic,
-  icon,
   button,
   empty,
   section,
   modal,
-  close,
   go,
   toast,
   save,
@@ -22,11 +20,11 @@ import {
   changed,
   input,
   busy,
-  compressImageFile,
 } from "./ui.js";
-import { db, doc, setDoc, serverTimestamp, call, getDoc } from "./firebase.js";
+import { db, doc, setDoc, serverTimestamp, call, submitProof } from "./firebase.js";
 import { price, methods, totals, fields, address, serves, choices } from "./commerce.js";
 import { shelf } from "./catalog.js";
+import "./customer.css";
 
 export const lines = () =>
   s.cart.map(({ productId, qty, variant = "", selection }) => ({
@@ -36,7 +34,8 @@ export const lines = () =>
     ...(selection ? { selection } : {}),
   }));
 const subtotal = () =>
-  Math.round(s.cart.reduce((n, item) => n + price(product(item.productId) || item) * item.qty, 0) * 100) / 100;
+  Math.round(s.cart.reduce((n, item) => n + price(product(item.productId) || item) * item.qty, 0) * 100) /
+  100;
 const used = (id) => s.cart.filter((i) => i.productId === id).reduce((n, i) => n + Number(i.qty), 0);
 let writing = Promise.resolve();
 export async function persist() {
@@ -76,6 +75,7 @@ export async function add(p, qty, selection, buy = false) {
   else showBag();
 }
 function issues() {
+  if (!s.cart.length) return "Your bag is empty.";
   try {
     for (const item of s.cart) {
       const p = product(item.productId);
@@ -139,9 +139,10 @@ export function showBag() {
 export function redraw() {
   if ($(".bag-drawer[open]")) showBag();
   if (location.pathname === "/cart") refresh();
-  if (location.pathname === "/checkout" && $("#order-cost")) {
+  if (location.pathname === "/checkout" && $("#order-cost") && !$("#checkout-form").dataset.busy) {
     $("#order-cost").innerHTML = summary(true);
     bindCoupon($("#order-cost"));
+    updateCheckout();
   }
 }
 function bindCoupon(root) {
@@ -151,7 +152,15 @@ function bindCoupon(root) {
       e.preventDefault();
       if (!s.user) return toast("Sign in to validate a coupon.");
       busy(f, async ({ code }) => {
-        const result = await call("quote", { code, items: lines(), method: s.method });
+        const submit = $('[form="checkout-form"]');
+        if (submit) submit.disabled = true;
+        let result;
+        try {
+          result = await call("quote", { code, items: lines(), method: s.method });
+        } finally {
+          if (submit?.isConnected) updateCheckout();
+        }
+        if (!f.isConnected) return;
         s.coupon = { ...result, active: true };
         redraw();
       });
@@ -204,31 +213,66 @@ export function checkout() {
     );
   if (issues()) return empty("Review your bag", issues(), "/cart", "View bag");
   const saved = s.profile?.addresses || [];
-  const defaultPayment = s.store.codEnabled !== false;
   return section(
     "Checkout",
     `<div class="cart-layout"><form id="checkout-form" class="stack">
     <h2>Shipping address</h2>${saved.length ? `<label>Saved addresses<select id="saved"><option value="">Enter another address</option>${saved.map((a, i) => `<option value="${i}">${esc(a.street)} · ${esc(a.pincode)}</option>`).join("")}</select></label>` : ""}
     ${addressForm({ fullName: s.profile?.name, phone: s.profile?.phone })}
     <label class="inline"><input type="checkbox" id="billing">Use a different billing address</label><div id="bill"></div>
-    <h2>Delivery method</h2>${methods(s.store)
-      .map(
-        (m) =>
-          `<label class="radio"><input type="radio" name="method" value="${m.id}" ${m.id === s.method ? "checked" : ""}>${m.title} · ${money(totals(subtotal(), s.store, null, m.id).shipping)}</label>`,
-      )
-      .join("")}
-    <h2>Payment</h2>${defaultPayment ? '<label class="radio"><input type="radio" id="pay-opt-cod" name="paymentMethod" value="COD" checked>Cash on delivery</label>' : ""}
-    ${s.store.upiId ? `<label class="radio"><input type="radio" id="pay-opt-upi" name="paymentMethod" value="UPI" ${defaultPayment ? "" : "checked"}>UPI · Pay after placing order</label>` : ""}
-    ${!defaultPayment && !s.store.upiId ? "<p>No payment method is available.</p>" : ""}
-    <p id="upi-note" ${defaultPayment ? "hidden" : ""}>Your order will be reserved before the QR code appears. Payment is verified manually.</p>
-    </form><div id="order-cost">${summary(true)}</div></div>`,
+    <h2>Delivery method</h2><div class="stack" id="delivery-options"></div>
+    <h2>Payment</h2><div class="stack" id="payment-options"></div>
+    <p id="upi-note" hidden>Place your order to see the QR code for the final amount. After paying, upload a screenshot for manual verification.</p>
+    </form><div id="order-cost" aria-live="polite">${summary(true)}</div></div>`,
     "01 Bag  /  02 Delivery & payment  /  03 Confirmation",
   );
+}
+function updateCheckout() {
+  const t = estimate();
+  const chosen = $("#payment-options :checked")?.value;
+  const cod = s.store.codEnabled !== false;
+  const upi = t.totalAmount > 0 && /^[\w.-]+@[\w.-]+$/.test(s.store.upiId || "");
+  const payOnline = upi && (!cod || chosen === "UPI");
+  $("#delivery-options").innerHTML = methods(s.store)
+    .map(
+      (m) =>
+        `<label class="radio"><input type="radio" name="method" value="${m.id}" ${m.id === s.method ? "checked" : ""}>${m.title} · ${money(totals(t.subtotal, s.store, null, m.id).shipping)}</label>`,
+    )
+    .join("");
+  $("#payment-options").innerHTML =
+    (cod
+      ? `<label class="radio"><input type="radio" id="pay-opt-cod" name="paymentMethod" value="COD" ${payOnline ? "" : "checked"}>Cash on delivery</label>`
+      : "") +
+    (upi
+      ? `<label class="radio"><input type="radio" id="pay-opt-upi" name="paymentMethod" value="UPI" ${payOnline ? "checked" : ""}>UPI · Online payment</label>`
+      : "") +
+    (cod || upi ? "" : "<p>No payment method is available for this order.</p>");
+  const b = $('[form="checkout-form"]');
+  b.disabled = Boolean(issues()) || !(cod || upi);
+  updatePaymentLabel();
+}
+function updatePaymentLabel() {
+  const upi = $("#pay-opt-upi")?.checked;
+  $("#upi-note").hidden = !upi;
+  $('[form="checkout-form"]').textContent =
+    (upi ? "Place order & show QR" : "Place order") + " · " + money(estimate().totalAmount);
+}
+
+// Retry a lost response using the same ID, without storing contact details.
+async function pendingOrderId(uid, payload) {
+  const bytes = new TextEncoder().encode(JSON.stringify([uid, payload]));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const signature = btoa(String.fromCharCode(...new Uint8Array(digest)));
+  const [previous, id] = (sessionStorage.getItem("velora-pending") || "").split(":");
+  if (signature === previous && id) return id;
+  const next = crypto.randomUUID();
+  sessionStorage.setItem("velora-pending", signature + ":" + next);
+  return next;
 }
 export function bindCheckout() {
   const f = $("#checkout-form");
   if (!f) return;
   bindCoupon($("#order-cost"));
+  updateCheckout();
   f.onchange = (e) => {
     const el = e.target;
     if (el.id === "billing") $("#bill").innerHTML = el.checked ? addressForm({}, "bill") : "";
@@ -238,13 +282,23 @@ export function bindCheckout() {
       s.method = el.value;
       redraw();
     }
-    if (el.name === "paymentMethod") $("#upi-note").hidden = el.value !== "UPI";
+    if (el.name === "paymentMethod") updatePaymentLabel();
   };
-  f.onsubmit = (e) => {
+  f.onsubmit = async (e) => {
     e.preventDefault();
-    busy(f, async (d) => {
+    const b = $('[form="checkout-form"]');
+    if (f.dataset.busy || b.disabled) return;
+    $("#order-cost .form-error")?.remove();
+    const d = formData(f);
+    const uid = s.user.uid;
+    f.dataset.busy = "1";
+    const controls = $$("input,select,button", f.parentElement);
+    controls.forEach((el) => (el.disabled = true));
+    b.textContent = "Placing order…";
+    let sent = false;
+    try {
       const shippingAddress = address(d);
-      if (!serves(s.store, d.pincode)) throw Error("Delivery unavailable for this PIN.");
+      if (!serves(s.store, shippingAddress.pincode)) throw Error("Delivery unavailable for this PIN.");
       if (!d.paymentMethod) throw Error("No payment method available.");
       const billingAddress = d.billfullName
         ? address(Object.fromEntries(fields.map((k) => [k, d["bill" + k]])))
@@ -258,67 +312,204 @@ export function bindCheckout() {
         code: s.coupon?.code || "",
         expected: estimate().totalAmount,
       };
-      const id = sessionStorage.getItem("velora-pending") || crypto.randomUUID();
-      sessionStorage.setItem("velora-pending", id);
-      const b = $('[form="checkout-form"]');
-      b.disabled = true;
-      b.textContent = "Placing order…";
-      try {
-        await writing;
-        const order = await call("place", { ...payload, id });
-        sessionStorage.removeItem("velora-pending");
-        s.cart = [];
-        s.coupon = null;
-        s.method = "standard";
-        changed();
-        go("/order/" + encodeURIComponent(order.id) + "?placed=1");
-      } catch (error) {
-        redraw();
-        throw Error(error.message + " Check your orders before retrying.");
-      }
-    });
+      const id = await pendingOrderId(uid, payload);
+      await writing;
+      if (!f.isConnected || uid !== s.user?.uid) return;
+      sent = true;
+      const order = await call("place", { ...payload, id });
+      if (uid !== s.user?.uid) return;
+      sessionStorage.removeItem("velora-pending");
+      if (JSON.stringify(lines()) === JSON.stringify(payload.items)) s.cart = [];
+      s.coupon = null;
+      s.method = "standard";
+      changed();
+      if (f.isConnected) go("/order/" + encodeURIComponent(order.id) + "?placed=1");
+      else toast("Order placed. Open your order history for details.");
+    } catch (error) {
+      if (!f.isConnected) return;
+      delete f.dataset.busy;
+      controls.forEach((el) => (el.disabled = false));
+      redraw();
+      $('[form="checkout-form"]').insertAdjacentHTML(
+        "beforebegin",
+        `<p role="alert" class="form-error">${esc(error.message)}${sent ? ' Check your <a class="under" href="/orders">order history</a> before retrying.' : ""}</p>`,
+      );
+    }
   };
 }
+
+const merchant = (o) => o.merchantName || s.store.merchantName || s.store.storeName || "VELORA";
 export function proof(o) {
-  return `<section class="stack" id="upi-qr-panel"><h2>Pay with UPI</h2><p>Pay ${money(o.totalAmount)} to ${esc(o.upiId)} once. If you already paid, just submit the reference below.</p>
-  <div id="upi-qr-canvas"></div><a class="under" id="upi-deeplink-btn">Open UPI app</a>
-  <form class="stack" id="proof">${input("utr", "Transaction reference", "", "required minlength=8 maxlength=35")}${input("receipt", "Receipt image (optional)", "", 'accept="image/*"', "file")}
-  <button type="submit" class="btn">Submit for verification</button></form></section>`;
+  const retry = o.paymentStatus === "Rejected";
+  const pay = `<div class="stack panel-box upi-pay">
+    <div><span class="kicker">01 / Pay once</span><h2>Pay ${money(o.totalAmount)} via UPI</h2></div>
+    <div><strong>${esc(merchant(o))}</strong><small>${esc(o.upiId)}</small></div>
+    <div id="upi-qr-canvas" role="status"></div>
+    <div class="row"><a class="btn" id="upi-deeplink-btn">Open UPI app</a>
+    <button type="button" class="under" id="refresh-qr">Refresh QR</button></div>
+    <p>Scan with Google Pay, PhonePe, Paytm, BHIM or another UPI app. Check the payee and amount before paying.</p>
+  </div>`;
+  const rejection = `<div class="stack panel-box"><div><span class="kicker">Action needed</span>
+    <h2>We couldn’t verify this payment</h2></div>
+    <p id="rejection-reason">${esc(o.rejectionReason || "Please send a clearer screenshot.")}</p>
+    <strong>Already paid? Please don’t pay again.</strong>
+    <p>Upload a new screenshot of the payment of ${money(o.totalAmount)} to ${esc(o.upiId)}. Contact customer care if you need help.</p></div>`;
+  return `<section id="upi-qr-panel">${retry ? rejection : pay}
+    <form class="stack panel-box" id="proof">
+    <div><span class="kicker">${retry ? "Resubmit" : "02 / After payment"}</span>
+    <h2>${retry ? "Replace screenshot" : "Upload payment screenshot"}</h2></div>
+    <p>Include the amount, recipient and transaction reference. Hide unrelated details and never share your PIN.</p>
+    <fieldset class="stack">
+      <label id="proof-picker">Payment screenshot
+        <input type="file" name="receipt" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" required aria-describedby="proof-help">
+        <small id="proof-help">JPG, JPEG, PNG or WEBP · Up to 5 MB</small>
+      </label>
+      <div id="proof-selection" hidden>
+        <img id="proof-preview" alt="Payment screenshot preview">
+        <small id="proof-file"></small>
+        <div class="row"><button type="button" class="under" id="replace-proof">Replace</button>
+          <button type="button" class="under" id="remove-proof">Remove</button></div>
+      </div>
+      <p id="proof-error" role="alert" hidden></p>
+      ${input("utr", "UPI transaction reference (optional)", "", 'maxlength="35" autocomplete="off" aria-describedby="utr-help"')}
+      <small id="utr-help">8–35 letters or digits</small>
+    </fieldset>
+    <div id="proof-upload" hidden><small role="status"></small>
+      <progress id="proof-progress" max="100" aria-label="Screenshot upload"></progress></div>
+    <button type="submit" class="btn" disabled>Submit for verification</button>
+    <small>We’ll check your payment against our bank records. You can follow its status here.</small>
+  </form></section>`;
 }
 export function bindProof(o) {
   const f = $("#proof");
   if (!f) return;
-  renderUpiQr(o.totalAmount, o.upiId);
+  if ($("#upi-qr-canvas")) bindQr(o);
+  const picker = $("#proof-picker");
+  const input = f.elements.receipt;
+  const preview = $("#proof-preview");
+  const selection = $("#proof-selection");
+  const error = $("#proof-error");
+  const submit = $('button[type="submit"]', f);
+  let url;
+  const dispose = () => {
+    if (url) URL.revokeObjectURL(url);
+    url = null;
+  };
+  function clear(message = "") {
+    dispose();
+    preview.removeAttribute("src");
+    selection.hidden = true;
+    submit.disabled = true;
+    picker.hidden = false;
+    error.textContent = message;
+    error.hidden = !message;
+    $(".form-error", f)?.remove();
+    if (message) input.value = "";
+  }
+  $("#remove-proof").onclick = () => {
+    clear();
+    input.value = "";
+    input.focus();
+  };
+  $("#replace-proof").onclick = () => input.click();
+  input.onchange = async () => {
+    clear();
+    const file = input.files[0];
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type))
+      return clear("Choose a JPG, JPEG, PNG or WEBP screenshot.");
+    if (file.size > 5 * 1024 * 1024) return clear("Choose a screenshot of 5 MB or less.");
+    const src = URL.createObjectURL(file);
+    url = src;
+    const test = new Image();
+    test.src = src;
+    try {
+      await test.decode();
+    } catch {
+      if (url === src) clear("We couldn’t read this image. Choose another screenshot.");
+      return;
+    }
+    if (url !== src) return;
+    if (test.naturalWidth * test.naturalHeight > 25_000_000)
+      return clear("Choose a screenshot smaller than 25 megapixels.");
+    preview.src = src;
+    $("#proof-file", f).textContent = file.name;
+    picker.hidden = true;
+    selection.hidden = false;
+    submit.disabled = false;
+  };
   f.onsubmit = (e) => {
     e.preventDefault();
-    busy(f, async (d) => {
-      const image = d.receipt.size ? await compressImageFile(d.receipt, 900, 0.72) : "";
-      await call("proof", { id: o.id, utr: d.utr, image });
-      refresh();
+    if (submit.disabled) return;
+    busy(f, async ({ receipt, utr }) => {
+      if (utr.trim() && !/^[a-zA-Z0-9]{8,35}$/.test(utr.trim()))
+        throw Error("Enter 8–35 letters or digits, or leave the reference empty.");
+      const upload = $("#proof-upload", f);
+      const progress = $("#proof-progress", f);
+      const label = $("small", upload);
+      const fields = $("fieldset", f);
+      fields.disabled = true;
+      upload.hidden = false;
+      progress.removeAttribute("value");
+      label.textContent = "Preparing screenshot…";
+      submit.textContent = "Submitting…";
+      try {
+        await submitProof(o.id, receipt, utr.trim(), (percent) => {
+          progress.value = percent;
+          label.textContent = percent >= 100 ? "Saving screenshot…" : `Uploading · ${percent}%`;
+        });
+        if (f.isConnected) {
+          // Firestore may still be reconnecting after a successful upload.
+          // Remove both payment controls immediately to avoid paying twice.
+          dispose();
+          $("#payment-status").textContent = "Pending Verification";
+          f.closest("#upi-qr-panel").replaceChildren("Screenshot submitted. Waiting for the latest status…");
+        }
+      } finally {
+        upload.hidden = true;
+        fields.disabled = false;
+        submit.textContent = "Submit for verification";
+      }
     });
   };
+  return dispose;
 }
-function renderUpiQr(amount, upiId) {
-  const qrBox = document.getElementById("upi-qr-canvas");
-  const amtEl = document.getElementById("upi-qr-amount");
-  const deepLinkBtn = document.getElementById("upi-deeplink-btn");
-  if (!qrBox) return;
 
-  const storeName = s.store.storeName || "VELORA";
-  const amtStr = Number(amount || 0).toFixed(2);
-  const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(storeName)}&am=${amtStr}&cu=INR&tn=${encodeURIComponent(storeName + " Order Payment")}`;
-
-  if (amtEl) amtEl.textContent = money(amount);
-  if (deepLinkBtn) deepLinkBtn.href = upiUri;
-
-  const canvas = document.createElement("canvas");
-  canvas.setAttribute("aria-label", "Scan to pay via UPI");
-  qrBox.replaceChildren(canvas);
-  import("qrcode")
-    .then(({ default: QRCode }) =>
-      QRCode.toCanvas(canvas, upiUri, { margin: 3, width: 200, errorCorrectionLevel: "M" }),
-    )
-    .catch(() => {
-      canvas.replaceWith("Use the UPI ID above to pay.");
-    });
+function bindQr(o) {
+  const box = $("#upi-qr-canvas");
+  const refreshButton = $("#refresh-qr");
+  const params = {
+    pa: o.upiId,
+    pn: merchant(o),
+    tr: o.id,
+    am: Number(o.totalAmount).toFixed(2),
+    cu: "INR",
+    tn: "Order " + o.id,
+  };
+  const uri =
+    "upi://pay?" +
+    Object.entries(params)
+      .map(([key, value]) => key + "=" + encodeURIComponent(value))
+      .join("&");
+  $("#upi-deeplink-btn").href = uri;
+  async function render() {
+    refreshButton.disabled = true;
+    box.textContent = "Generating QR code…";
+    try {
+      const { default: QRCode } = await import("qrcode");
+      const canvas = document.createElement("canvas");
+      canvas.setAttribute("aria-label", "Scan to pay " + money(o.totalAmount) + " via UPI");
+      await QRCode.toCanvas(canvas, uri, { margin: 4, width: 200, errorCorrectionLevel: "M" });
+      box.replaceChildren(canvas);
+    } catch {
+      box.textContent = "QR code unavailable. Refresh or use the UPI app link.";
+    } finally {
+      refreshButton.disabled = false;
+    }
+  }
+  refreshButton.onclick = async () => {
+    await render();
+    if (box.isConnected && $("canvas", box)) toast("QR refreshed for the same order.");
+  };
+  render();
 }

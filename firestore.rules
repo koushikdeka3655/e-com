@@ -31,7 +31,9 @@ service cloud.firestore {
     }
     match /orders/{id} {
       allow read: if admin() || owner(resource.data.userId);
-      allow update: if admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['archived']);
+      allow update: if admin() && request.resource.data.archived is bool &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['archived']);
+      match /paymentReviews/{review} { allow read: if admin(); }
     }
     match /products/{id} { allow read: if true; allow write: if admin(); }
     match /categories/{id} { allow read: if true; allow write: if admin(); }

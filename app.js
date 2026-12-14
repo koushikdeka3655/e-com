@@ -37,6 +37,7 @@ import {
   path,
   delivery,
   paymentOptions,
+  clearPage,
   busy,
   rows,
 } from "./ui.js";
@@ -284,6 +285,7 @@ function reveal() {
 let version = 0,
   currentAdmin;
 async function render() {
+  clearPage();
   const v = ++version;
   const route = location.pathname.replace(/\/+$/, "") || "/",
     key = route.slice(1);
@@ -372,7 +374,7 @@ async function render() {
       } else if (route === "/account") {
         html = a.dashboard();
         bind = a.bindDashboard;
-      } else if (route === "/orders") html = await a.orders();
+      } else if (route === "/orders") ({ html, bind } = a.orders());
       else if (route === "/track-order") {
         html = a.tracker();
         bind = () =>
@@ -485,6 +487,8 @@ onAuthStateChanged(auth, async (user) => {
   personal.forEach((fn) => fn());
   personal = [];
   if (s.user) {
+    ++version;
+    clearPage();
     close();
     mount.replaceChildren();
     sessionStorage.removeItem("velora-pending");
@@ -586,6 +590,9 @@ function updateCatalog(wasReady) {
     catalogFrame = 0;
     menus();
     const r = location.pathname;
+    // Initial catalog snapshots must not replace a partially filled sign-in
+    // form or interrupt a live payment upload when opening a deep link.
+    if ($("#login-form,#register-form,#order-details")) return;
     if (
       !wasReady ||
       r === "/" ||

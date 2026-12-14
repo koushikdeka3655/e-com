@@ -25,7 +25,9 @@ async function fits(page, label) {
     const viewport = document.documentElement.clientWidth;
     const broken = [];
     if (document.documentElement.scrollWidth > viewport + 1) broken.push("document");
-    for (const item of document.querySelectorAll("button, input, select, img, .btn, h1, h2, .brand, canvas")) {
+    for (const item of document.querySelectorAll(
+      "button, input, select, img, .btn, h1, h2, .brand, canvas",
+    )) {
       const box = item.getBoundingClientRect();
       if (!box.width || item.closest(".table-wrap, .pd-thumbs, .admin-sidebar")) continue;
       if (box.x < -1 || box.right > viewport + 1) broken.push(item.outerHTML.slice(0, 80));
@@ -46,6 +48,43 @@ async function shipping(page) {
   }))
     await page.locator('#checkout-form input[name="' + key + '"]').fill(value);
 }
+
+async function checkoutItem(page, upi = true) {
+  await page.goto("/product/linen-0");
+  await page.locator("[data-buy]").click();
+  await shipping(page);
+  await page.locator(upi ? "#pay-opt-upi" : "#pay-opt-cod").check();
+}
+
+const submitButton = "#proof button[type=submit]";
+async function chooseProof(page, file = "portrait.webp") {
+  await page.locator("#proof [name=receipt]").setInputFiles(file);
+  await expect(page.locator("#proof-preview")).toBeVisible();
+}
+
+async function expectPaymentLink(page, total) {
+  await expect(page.locator("#upi-qr-canvas canvas")).toHaveAttribute("width", "200");
+  const id = new URL(page.url()).pathname.split("/").pop();
+  const link = new URL(await page.locator("#upi-deeplink-btn").getAttribute("href"));
+  expect(link.protocol).toBe("upi:");
+  expect(link.host).toBe("pay");
+  expect(Object.fromEntries(link.searchParams)).toMatchObject({
+    am: total,
+    cu: "INR",
+    pa: "test@example",
+    pn: "Studio & Co",
+    tr: id,
+  });
+  return id;
+}
+
+async function updateOrder(page, id, fields) {
+  await page.evaluate(({ id, fields }) => window.updateFixture({ group: "orders", id }, fields), {
+    id,
+    fields,
+  });
+}
+
 for (const width of [320, 390, 768, 1024, 1440, 3840]) {
   test("store and checkout fit at " + width + "px", async ({ page }) => {
     const errors = [];
@@ -87,11 +126,16 @@ for (const width of [320, 390, 768, 1024, 1440, 3840]) {
     await page.locator('[form="checkout-form"]').click();
     await expect(page.getByText("Order placed", { exact: true })).toBeVisible();
     if (width !== 768) {
-      await expect(page.locator("#upi-qr-canvas canvas")).toHaveAttribute("width", "200");
-      await expect(page.locator("#upi-deeplink-btn")).toHaveAttribute("href", /am=1699.00/);
+      await expectPaymentLink(page, "1699.00");
+      await chooseProof(page);
+      await fits(page, "QR and screenshot");
       await page.locator("[name=utr]").fill("123456789012");
-      await page.locator("#proof button").click();
-      await expect(page.getByText(/Pending Verification/)).toBeVisible();
+      await page.locator(submitButton).click();
+      await expect(page.locator("#payment-status")).toContainText("Pending Verification");
+      await expect(page.locator("#proof")).toHaveCount(0);
+    } else {
+      await expect(page.locator("#payment-status")).toContainText("Unpaid – Cash on Delivery");
+      await expect(page.locator("#proof, #upi-qr-panel, [name=utr]")).toHaveCount(0);
     }
     await fits(page, "order");
     const id = new URL(page.url()).pathname.split("/").pop();
@@ -163,6 +207,7 @@ test("mobile admin, protected customer route and product edit", async ({ page })
   for (const section of [
     "",
     "/orders",
+    "/payments",
     "/customers",
     "/categories",
     "/coupons",
@@ -266,4 +311,178 @@ test("axe accessibility for storefront", async ({ page }) => {
     for (const v of scan.violations) results.push([path, v.id, v.nodes.slice(0, 3).map((x) => x.target)]);
   }
   expect(results).toEqual([]);
+});
+
+test("UPI quote, image checks, failed upload and resubmission without paying twice", async ({ page }) => {
+  await start(page, 390, "customer");
+  await checkoutItem(page);
+  await page.locator("#coupon input").fill("SAVE");
+  await page.locator("#coupon button").click();
+  await expect(page.locator("[data-remove-code]")).toBeVisible();
+  await page.locator("[name=method][value=express]").click();
+  // ₹720 item after product discount, less ₹72 coupon, plus ₹117 GST and ₹150 express.
+  await expect(page.locator("#order-cost")).toContainText("₹915");
+  await page.locator('[form="checkout-form"]').click();
+  const id = await expectPaymentLink(page, "915.00");
+  await page.locator("#refresh-qr").click();
+  await expectPaymentLink(page, "915.00");
+
+  const file = page.locator("#proof [name=receipt]");
+  await file.setInputFiles({ name: "receipt.gif", mimeType: "image/gif", buffer: Buffer.from("GIF89a") });
+  await expect(page.locator("#proof-error")).toBeVisible();
+  await file.setInputFiles({
+    name: "big.png",
+    mimeType: "image/png",
+    buffer: Buffer.alloc(5 * 1024 ** 2 + 1),
+  });
+  await expect(page.locator("#proof-error")).toContainText(/5\s?MB/i);
+  await expect(page.locator("#proof-preview")).toBeHidden();
+  await chooseProof(page, "store.jpg");
+  await page.locator("#remove-proof").click();
+  await expect(page.locator("#proof-preview")).toBeHidden();
+  await expect(file).toHaveValue("");
+  await chooseProof(page);
+  const [picker] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.locator("#replace-proof").click(),
+  ]);
+  await picker.setFiles("store.jpg");
+  await expect(file).toHaveValue(/store\.jpg$/);
+  await expect(page.locator("#proof-preview")).toBeVisible();
+
+  await page.locator("#proof [name=utr]").fill("invalid");
+  await page.locator(submitButton).click();
+  await expect(page.locator("#proof .form-error")).toContainText("letters or digits");
+  await page.locator("#proof [name=utr]").clear();
+  await page.evaluate(() => sessionStorage.setItem("fail", "1"));
+  await page.locator(submitButton).click();
+  await expect(page.locator("#proof")).toContainText("Service unavailable");
+  await expect(page.locator("#payment-status")).toContainText("Awaiting payment");
+  await page.evaluate(() => {
+    sessionStorage.removeItem("fail");
+    sessionStorage.setItem("holdProof", "1");
+  });
+  await page.locator(submitButton).click();
+  await expect(page.locator("#proof-progress")).toBeVisible();
+  await expect(page.locator(submitButton)).toBeDisabled();
+  await page.evaluate(() => {
+    sessionStorage.removeItem("holdProof");
+    window.resumeProof();
+  });
+  await expect(page.locator("#payment-status")).toContainText("Pending Verification");
+  await expect(page.locator("main")).toContainText("Screenshot submitted");
+  await page.locator("#receipt").click();
+  await expect(page.locator("dialog img")).toHaveAttribute("src", /^data:image\/jpeg/);
+  await page.keyboard.press("Escape");
+
+  const reason = "Please include the complete transaction ID.";
+  await updateOrder(page, id, { paymentStatus: "Rejected", rejectionReason: reason });
+  await expect(page.locator("#rejection-reason")).toContainText(reason);
+  await expect(page.locator("#upi-qr-canvas, #upi-deeplink-btn")).toHaveCount(0);
+  await chooseProof(page, {
+    name: "proof.png",
+    mimeType: "image/png",
+    buffer: await page.screenshot({ type: "png" }),
+  });
+  await page.locator(submitButton).click();
+  await expect(page.locator("#payment-status")).toContainText("Pending Verification");
+  await expect(page.locator("#rejection-reason")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp("/order/" + id));
+
+  await page.locator("main a[href='/orders']").click();
+  await expect(page.locator("#orders-list")).toContainText("Pending Verification");
+  await updateOrder(page, id, { paymentStatus: "Payment Verified", status: "Processing" });
+  await expect(page.locator("#orders-list")).toContainText("Payment Verified");
+  await page.locator("#bottom a[href='/account']").click();
+  await expect(page.locator("#recent-orders")).toContainText("Payment Verified");
+  await updateOrder(page, id, { status: "Shipped" });
+  await expect(page.locator("#recent-orders")).toContainText("Shipped");
+});
+
+for (const width of [320, 1280]) {
+  test("admin payment proof review and re-upload at " + width + "px", async ({ page }) => {
+    await start(page, width, "admin");
+    await checkoutItem(page);
+    await page.locator('[form="checkout-form"]').click();
+    const id = await expectPaymentLink(page, "949.00");
+    await chooseProof(page);
+    await page.locator("#proof [name=utr]").fill("123456789012");
+    await page.locator(submitButton).click();
+    await expect(page.locator("#payment-status")).toContainText("Pending Verification");
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("navigate", { detail: "/admin" })));
+    await expect(page.locator(".metrics strong").first()).toHaveText("₹0");
+    const payments = page.getByRole("link", { name: "Payment Verification" });
+    await payments.click();
+    const open = page.locator('[data-edit-prod="' + id + '"]');
+    await expect(open).toBeVisible();
+    await fits(page, "payment queue");
+    await open.click();
+    const dialog = page.getByRole("dialog");
+    for (const value of [id, "Test shopper", "9876543210", "shopper@example.test", "₹949", "123456789012"])
+      await expect(dialog).toContainText(value);
+    await expect(page.locator("#receipt-preview")).toHaveAttribute("src", /^data:image\/webp/);
+    await fits(page, "review payment");
+    await page.locator("#receipt-zoom").click();
+    await expect(page.locator("#receipt-zoom")).toHaveAttribute("aria-pressed", "true");
+    await page.locator("#receipt-zoom").click();
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.locator("#receipt-download").click(),
+    ]);
+    expect(await download.failure()).toBeNull();
+    await dialog.getByRole("button", { name: "Reject Payment" }).click();
+    const reason = dialog.locator("[name=reason]");
+    await expect(reason).toBeVisible();
+    await dialog.getByRole("button", { name: "Request re-upload" }).click();
+    await expect(dialog).toBeVisible();
+    await reason.fill("Missing transaction details.");
+    await dialog.getByRole("button", { name: "Request re-upload" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator("#records")).toContainText("Rejected");
+    await page.goBack();
+    await page.goBack();
+    await expect(page.locator("#rejection-reason")).toContainText("Missing transaction details.");
+    await chooseProof(page, "store.jpg");
+    await page.locator(submitButton).click();
+    await expect(page.locator("#payment-status")).toContainText("Pending Verification");
+    await page.evaluate(() =>
+      window.dispatchEvent(new CustomEvent("navigate", { detail: "/admin/payments" })),
+    );
+    await open.click();
+    await expect(page.locator("#receipt-preview")).toHaveAttribute("src", /^data:image\/jpeg/);
+    await dialog.getByRole("button", { name: "Approve Payment" }).click();
+    await expect(dialog).toBeVisible();
+    await page.locator("#bank-credit").check();
+    await dialog.getByRole("button", { name: "Approve Payment" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator("#records")).toContainText("Payment Verified");
+    await page.locator(".admin-sidebar a[href='/admin']").click();
+    await expect(page.locator(".metrics strong").first()).toHaveText("₹949");
+  });
+}
+
+test("COD revenue requires explicit collection after delivery", async ({ page }) => {
+  await start(page, 768, "admin");
+  await checkoutItem(page, false);
+  await page.locator('[form="checkout-form"]').click();
+  await expect(page.locator("#payment-status")).toContainText("Unpaid – Cash on Delivery");
+  const id = new URL(page.url()).pathname.split("/").pop();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("navigate", { detail: "/admin/orders" })));
+  const manage = page.locator('[data-edit-prod="' + id + '"]');
+  await manage.click();
+  await expect(page.locator("#cash-collected, #bank-credit, #receipt-preview")).toHaveCount(0);
+  await page.locator("#shipment [name=status]").selectOption("Delivered");
+  await page.locator("#shipment button[type=submit]").click();
+  await expect(page.locator("dialog")).toBeHidden();
+  await page.locator(".admin-sidebar a[href='/admin']").click();
+  await expect(page.locator(".metrics strong").first()).toHaveText("₹0");
+  await page.locator(".admin-sidebar a[href='/admin/orders']").click();
+  await manage.click();
+  await page.locator("#open-payment").click();
+  await page.locator("#cash-collected").check();
+  await page.getByRole("button", { name: "Mark as collected" }).click();
+  await expect(page.locator("dialog")).toBeHidden();
+  await expect(page.locator("#records")).toContainText("Paid");
+  await page.locator(".admin-sidebar a[href='/admin']").click();
+  await expect(page.locator(".metrics strong").first()).toHaveText("₹949");
 });

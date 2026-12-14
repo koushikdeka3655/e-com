@@ -1,0 +1,74 @@
+#order-details > section {
+  max-width: 1120px;
+}
+.order-heading {
+  justify-content: space-between;
+}
+#payment-status {
+  padding: 7px 14px;
+  background: var(--wash);
+  color: var(--accent);
+  font-size: 13px;
+}
+#upi-qr-panel {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(16px, 3vw, 40px);
+  align-items: start;
+}
+#upi-qr-panel .stack {
+  gap: 16px;
+}
+#upi-qr-panel .kicker {
+  margin-bottom: 6px;
+}
+#upi-qr-panel .under {
+  min-height: 44px;
+}
+.upi-pay {
+  text-align: center;
+  align-items: center;
+}
+.upi-pay .row {
+  justify-content: center;
+}
+#upi-qr-canvas {
+  min-height: 200px;
+  display: grid;
+  place-items: center;
+}
+#upi-qr-canvas canvas {
+  display: block;
+}
+#proof input[type="file"] {
+  font-size: 13px;
+  cursor: pointer;
+}
+#proof-preview {
+  object-fit: contain;
+  max-height: 260px;
+  padding: 8px;
+  background: var(--wash);
+  margin-bottom: 8px;
+}
+#proof-error,
+#rejection-reason {
+  color: var(--error);
+}
+#utr-help {
+  margin-top: -10px;
+}
+#orders-list strong,
+#recent-orders strong {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+@media (max-width: 760px) {
+  #upi-qr-panel {
+    grid-template-columns: 1fr;
+  }
+  #upi-qr-panel > .panel-box {
+    width: 100%;
+    max-width: none;
+  }
+}

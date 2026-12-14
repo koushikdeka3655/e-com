@@ -3,6 +3,7 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { createHash } from "node:crypto";
 import { address, check, serves, quote, stages, validId } from "./commerce.js";
+import { submitReceipt, readReceipt } from "./receipts.mjs";
 
 initializeApp();
 const db = getFirestore();
@@ -26,19 +27,44 @@ async function limit(key, maximum) {
 async function checkout(data, uid, token) {
   const place = data.action === "place";
   const id = place ? data.id : null;
-  if (place) check(/^[0-9a-f-]{36}$/.test(id), "Missing order reference.");
+  if (place)
+    check(
+      typeof id === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id),
+      "Missing order reference.",
+    );
   check(Array.isArray(data.items) && data.items.length > 0 && data.items.length <= 60, "Check bag contents.");
   const ids = [...new Set(data.items.map((x) => x?.productId))];
+  check(ids.every(validId), "Check bag contents.");
   const code = String(data.code || "")
     .trim()
     .toUpperCase();
   check(!code || /^[\w-]{1,40}$/.test(code), "Invalid coupon.");
+  const shippingAddress = place && address(data.shippingAddress);
+  const billingAddress = place && data.billingAddress ? address(data.billingAddress) : "Same as shipping";
+  const checkoutHash = place
+    ? hash(
+        JSON.stringify([
+          uid,
+          data.items.map((i) => [i.productId, i.qty, i.variant || ""]),
+          code,
+          data.paymentMethod,
+          data.method || "standard",
+          data.expected,
+          shippingAddress,
+          billingAddress,
+        ]),
+      )
+    : null;
   return db.runTransaction(async (tx) => {
     const order = place ? ref("orders", id) : null;
     if (place) {
       const old = (await tx.get(order)).data();
       if (old) {
         check(old.userId === uid, "Order unavailable.");
+        check(
+          !old.checkoutHash || checkoutHash === old.checkoutHash,
+          "Order reference already used. Review your orders.",
+        );
         return { id, totalAmount: old.totalAmount };
       }
     }
@@ -59,9 +85,7 @@ async function checkout(data, uid, token) {
         minimum: coupon?.minimum || 0,
         expires: coupon?.expires || "",
       };
-    const shippingAddress = address(data.shippingAddress);
     check(serves(settings, shippingAddress.pincode), "Delivery is unavailable for this PIN.");
-    const billingAddress = data.billingAddress ? address(data.billingAddress) : "Same as shipping";
     const paymentMethod = data.paymentMethod,
       upi = paymentMethod === "UPI";
     check(
@@ -71,6 +95,12 @@ async function checkout(data, uid, token) {
       "Payment method unavailable.",
     );
     check(amounts.totalAmount === data.expected, "Your total has changed. Check the bag and try again.");
+    const merchantName = String(settings.merchantName || settings.storeName || "VELORA").trim();
+    if (upi)
+      check(
+        merchantName && merchantName.length <= 100 && settings.upiId.length <= 100,
+        "Check merchant settings.",
+      );
     const cart = ref("carts", uid);
     const saved = (await tx.get(cart)).data()?.items || [];
     const key = (rows) => JSON.stringify(rows.map((i) => [i.productId, i.qty, i.variant || ""]));
@@ -78,6 +108,7 @@ async function checkout(data, uid, token) {
     for (const [pid, qty] of inventory)
       tx.update(ref("products", pid), { stock: Number(products.get(pid).stock) - qty });
     tx.create(order, {
+      checkoutHash,
       userId: uid,
       userEmail: token.email || "",
       items,
@@ -87,9 +118,10 @@ async function checkout(data, uid, token) {
       shippingMethod: data.method || "standard",
       couponCode: code || null,
       paymentMethod,
+      merchantName: upi ? merchantName : null,
       upiId: upi ? settings.upiId : null,
       status: "Pending",
-      paymentStatus: upi ? "Awaiting payment" : "Cash on Delivery",
+      paymentStatus: upi ? "Awaiting payment" : "Unpaid – Cash on Delivery",
       createdAt: stamp(),
     });
     tx.set(cart, { items: [], updatedAt: stamp() }, { merge: true });
@@ -98,34 +130,12 @@ async function checkout(data, uid, token) {
 }
 async function orderAction(data, uid) {
   return db.runTransaction(async (tx) => {
+    if (data.action === "manage" && (await tx.get(ref("users", uid))).data()?.role !== "admin")
+      throw new HttpsError("permission-denied", "Administrator access required.");
     const r = ref("orders", data.id),
       order = (await tx.get(r)).data();
     check(order, "Order unavailable.");
-    if (data.action === "proof") {
-      check(
-        order.userId === uid &&
-          order.paymentMethod === "UPI" &&
-          order.paymentStatus === "Awaiting payment" &&
-          order.status === "Pending",
-        "Order unavailable.",
-      );
-      const utrNumber = String(data.utr || "")
-        .trim()
-        .toUpperCase();
-      const paymentScreenshot = data.image || "";
-      check(/^[A-Z0-9]{8,35}$/.test(utrNumber), "Check the transaction reference.");
-      check(
-        !paymentScreenshot ||
-          (typeof paymentScreenshot === "string" &&
-            paymentScreenshot.length < 400000 &&
-            /^data:image\/(?:jpeg|webp);base64,[\w+/=]+$/.test(paymentScreenshot)),
-        "Check the receipt image.",
-      );
-      const claim = ref("_payments", hash(utrNumber));
-      check(!(await tx.get(claim)).exists, "This payment reference has already been submitted.");
-      tx.create(claim, { id: r.id });
-      tx.update(r, { utrNumber, paymentScreenshot, paymentStatus: "Pending Verification", updatedAt: stamp() });
-    } else if (data.action === "review") {
+    if (data.action === "review") {
       check(
         order.userId === uid &&
           order.status === "Delivered" &&
@@ -153,24 +163,59 @@ async function orderAction(data, uid) {
         createdAt: stamp(),
       });
     } else {
-      const profile = (await tx.get(ref("users", uid))).data();
-      if (profile?.role !== "admin")
-        throw new HttpsError("permission-denied", "Administrator access required.");
       const update = { updatedAt: stamp(), updatedBy: uid };
       if (data.decision) {
-        check(
-          order.paymentMethod === "UPI" &&
-            order.paymentStatus === "Pending Verification" &&
-            ["Verified", "Rejected"].includes(data.decision),
-          "Payment already reviewed.",
-        );
-        update.paymentStatus = data.decision;
-        update.status = data.decision === "Verified" ? "Processing" : "Cancelled";
+        const collect = data.decision === "Collected";
+        if (collect) {
+          check(
+            order.paymentMethod === "COD" &&
+              order.status === "Delivered" &&
+              ["Cash on Delivery", "Unpaid – Cash on Delivery"].includes(order.paymentStatus),
+            "Only delivered, unpaid COD orders can be collected.",
+          );
+          update.paymentStatus = "Paid";
+          update.status = "Delivered";
+        } else {
+          check(
+            order.paymentMethod === "UPI" &&
+              order.status === "Pending" &&
+              order.paymentStatus === "Pending Verification" &&
+              (order.proofId || "") === (data.proofId || "") &&
+              ["Verified", "Rejected"].includes(data.decision),
+            "Payment changed or already reviewed. Reopen the order.",
+          );
+          if (data.decision === "Rejected") {
+            const reason = typeof data.reason === "string" ? data.reason.trim() : "";
+            check(
+              reason.length >= 1 && reason.length <= 500,
+              "Enter a rejection reason (up to 500 characters).",
+            );
+            if (order.utrNumber) {
+              const claim = ref("_payments", hash(order.utrNumber));
+              if ((await tx.get(claim)).data()?.id === r.id) tx.delete(claim);
+            }
+            update.rejectionReason = reason;
+            update.paymentStatus = "Rejected";
+            update.status = "Pending";
+          } else {
+            update.paymentStatus = "Payment Verified";
+            update.status = "Processing";
+          }
+        }
+        update.paymentReviewedBy = uid;
+        update.paymentReviewedAt = stamp();
+        tx.create(r.collection("paymentReviews").doc(), {
+          decision: data.decision,
+          reviewedAt: stamp(),
+          reviewedBy: uid,
+          proofId: order.proofId || null,
+          reason: update.rejectionReason || null,
+        });
       } else {
         check(["Pending", ...stages, "Cancelled", "Refunded"].includes(data.status), "Invalid order state.");
         check(
           order.paymentMethod !== "UPI" ||
-            order.paymentStatus === "Verified" ||
+            ["Verified", "Payment Verified"].includes(order.paymentStatus) ||
             ["Pending", "Cancelled"].includes(data.status),
           "Check the bank credit before dispatch.",
         );
@@ -201,29 +246,37 @@ async function orderAction(data, uid) {
     return { ok: true };
   });
 }
-export const storeAction = onCall({ region: "asia-south1", maxInstances: 10 }, async (req) => {
-  const d = req.data || {},
-    uid = req.auth?.uid;
-  try {
-    check(["quote", "place", "proof", "review", "manage", "subscribe"].includes(d.action), "Invalid request.");
-    if (d.action === "subscribe") {
-      await limit("email:" + req.rawRequest.ip, 5);
-      const email = String(d.email || "")
-        .trim()
-        .toLowerCase();
-      check(email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), "Check email address.");
-      await ref("subscribers", hash(email)).set({ email, createdAt: stamp() }, { merge: true });
-      return { ok: true };
+export const storeAction = onCall(
+  { region: "asia-south1", maxInstances: 10, memory: "1GiB", concurrency: 2, timeoutSeconds: 120 },
+  async (req) => {
+    const d = req.data || {},
+      uid = req.auth?.uid;
+    try {
+      check(
+        ["quote", "place", "proof", "receipt", "review", "manage", "subscribe"].includes(d.action),
+        "Invalid request.",
+      );
+      if (d.action === "subscribe") {
+        await limit("email:" + req.rawRequest.ip, 5);
+        const email = String(d.email || "")
+          .trim()
+          .toLowerCase();
+        check(email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), "Check email address.");
+        await ref("subscribers", hash(email)).set({ email, createdAt: stamp() }, { merge: true });
+        return { ok: true };
+      }
+      if (!uid) throw new HttpsError("unauthenticated", "Sign in to continue.");
+      await limit(uid + ":" + d.action, d.action === "place" ? 6 : d.action === "proof" ? 10 : 30);
+      if (d.action === "proof") return await submitReceipt(db, ref, d, uid, stamp);
+      if (d.action === "receipt") return await readReceipt(ref, d, uid);
+      return await (["quote", "place"].includes(d.action)
+        ? checkout(d, uid, req.auth.token)
+        : orderAction(d, uid));
+    } catch (error) {
+      if (error instanceof RangeError) throw new HttpsError("failed-precondition", error.message);
+      if (error instanceof HttpsError) throw error;
+      console.error("Store action failed", d.action, error.code);
+      throw new HttpsError("internal", "Could not complete your request. Please retry.");
     }
-    if (!uid) throw new HttpsError("unauthenticated", "Sign in to continue.");
-    await limit(uid + ":" + d.action, d.action === "place" ? 6 : 30);
-    return await (["quote", "place"].includes(d.action)
-      ? checkout(d, uid, req.auth.token)
-      : orderAction(d, uid));
-  } catch (error) {
-    if (error instanceof RangeError) throw new HttpsError("failed-precondition", error.message);
-    if (error instanceof HttpsError) throw error;
-    console.error("Store action failed", d.action, error.code);
-    throw new HttpsError("internal", "Could not complete your request. Please retry.");
-  }
-});
+  },
+);

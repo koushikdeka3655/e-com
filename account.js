@@ -6,7 +6,6 @@ import {
   link,
   img,
   secure,
-  productURL,
   empty,
   section,
   modal,
@@ -15,7 +14,6 @@ import {
   toast,
   product,
   money,
-  formData,
   refresh,
   input,
   busy,
@@ -23,15 +21,15 @@ import {
   time,
   rows,
   select,
-  button,
+  watchPage,
 } from "./ui.js";
 import {
   auth,
   db,
   doc,
   collection,
-  getDocs,
-  getDoc,
+  onSnapshot,
+  receiptUrl,
   query,
   where,
   updateDoc,
@@ -44,7 +42,7 @@ import {
   signInWithPopup,
   updateProfile,
 } from "./firebase.js";
-import { fields, address, stages } from "./commerce.js";
+import { fields, address, stages, validId } from "./commerce.js";
 import { signIn, addressForm, proof, bindProof } from "./bag.js";
 import { shelf } from "./catalog.js";
 export const next = () => {
@@ -105,7 +103,8 @@ export function dashboard() {
     ${u.role === "admin" ? link("/admin", "Admin Panel", "btn") : ""}
     ${link("/orders", "Order history")}${link("/wishlist", "Wishlist")}${link("/track-order", "Track order")}${link("/support", "Customer care")}
     <button data-reset>Reset password</button><button data-logout>Sign out</button></aside>
-    <div class="stack"><h2>Personal details</h2>
+    <div class="stack"><div id="recent-orders" aria-live="polite" hidden></div>
+    <h2>Personal details</h2>
     <form id="profile-form" class="stack">${input("name", "Full name", u.name, "required maxlength=120")}${input("phone", "Phone", u.phone, "maxlength=20", "tel")}${input("photo", "Update photo", "", 'accept="image/*"', "file")}<button class="btn" type="submit">Save changes</button></form>
     <div class="between"><h2>Address book</h2><button class="under" data-address>Add address</button></div>
     ${(u.addresses || []).map((a, i) => `<div class="panel-box"><p>${formatAddress(a)}</p><button class="under" data-address="${i}">Edit</button> · <button class="under" data-remove-address="${i}">Remove</button></div>`).join("") || "<p>No saved addresses.</p>"}</div></div>`,
@@ -135,6 +134,7 @@ async function saveProfile(data) {
 export function bindDashboard() {
   const f = $("#profile-form");
   if (!f) return;
+  watchOrders($("#recent-orders"), true);
   f.onsubmit = (e) => {
     e.preventDefault();
     busy(f, async (d) => {
@@ -174,45 +174,168 @@ export function tracker() {
     ${input("id", "Order ID", "", "maxlength=140 required")}<button type="submit" class="btn">Track order</button></form>`,
   );
 }
-export async function orders() {
-  if (!s.user) return signIn();
-  const orders = rows(await getDocs(query(collection(db, "orders"), where("userId", "==", s.user.uid)))).sort(
-    (a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0),
-  );
-  return section(
-    "Order history",
-    orders.length
-      ? orders
+function paymentLabel(o) {
+  if (o.paymentStatus === "Verified") return "Payment Verified";
+  if (o.paymentStatus === "Cash on Delivery") return "Unpaid – Cash on Delivery";
+  return o.paymentStatus || o.paymentMethod;
+}
+function watchOrders(container, recent = false) {
+  const uid = s.user.uid;
+  watchPage(
+    onSnapshot(
+      query(collection(db, "orders"), where("userId", "==", uid)),
+      (snapshot) => {
+        if (!container.isConnected || uid !== s.user?.uid) return;
+        const list = rows(snapshot).sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+        container.hidden = recent && !list.length;
+        const links = (recent ? list.slice(0, 3) : list)
           .map(
             (o) =>
-              `<a class="order-line" href="/order/${encodeURIComponent(o.id)}"><div><small>${time(o.createdAt)}</small>${esc(o.id)}</div><span>${esc(o.status)}</span><strong>${money(o.totalAmount)} →</strong></a>`,
+              `<a class="order-line" href="/order/${encodeURIComponent(o.id)}">
+        <div><small>${time(o.createdAt)}</small>${esc(o.id)}</div>
+        <div>${esc(o.status)}<small>${esc(paymentLabel(o))}</small></div>
+        <strong>${money(o.totalAmount)} →</strong></a>`,
           )
-          .join("")
-      : empty("No orders yet"),
+          .join("");
+        container.innerHTML = (recent ? "<h2>Recent orders</h2>" : "") + (links || empty("No orders yet"));
+      },
+      () => {
+        container.hidden = false;
+        container.innerHTML =
+          '<p role="alert">Orders could not sync. <button class="under" data-reload>Try again</button></p>';
+      },
+    ),
   );
 }
-export async function order(id) {
+export function orders() {
   if (!s.user) return { html: signIn() };
-  let snapshot;
-  try {
-    snapshot = await getDoc(doc(db, "orders", id));
-  } catch (e) {
-    if (!String(e.code).includes("permission-denied")) throw e;
+  return {
+    html: section("Order history", '<div id="orders-list" aria-live="polite">Loading orders…</div>'),
+    bind: () => watchOrders($("#orders-list")),
+  };
+}
+
+const unavailable = () =>
+  empty("Order unavailable", "Check the ID and your account.", "/track-order", "Try again");
+export function order(id) {
+  if (!s.user) return { html: signIn() };
+  if (!validId(id)) return { html: unavailable() };
+  const uid = s.user.uid;
+  return {
+    html: `<p class="wrap" id="order-sync" role="status" hidden>Waiting for the latest payment status. If you’ve paid, don’t pay again.</p>
+      <div id="order-details"><div class="empty" role="status">Loading your order…</div></div>`,
+    bind() {
+      const root = $("#order-details");
+      const notice = $("#order-sync");
+      let clearProof, unsubscribe, paymentKey;
+      function pause() {
+        notice.hidden = false;
+        const pay = $(".upi-pay", root);
+        if (pay) pay.hidden = true;
+      }
+      function receive(snapshot) {
+        if (!root.isConnected || uid !== s.user?.uid) return;
+        // A cached order may have been paid on another device. Keep the
+        // selected file during a reconnect, but suspend the QR and app link.
+        if (snapshot.metadata?.fromCache || snapshot.metadata?.hasPendingWrites || !navigator.onLine)
+          return pause();
+        notice.hidden = true;
+        const o = { ...snapshot.data(), id };
+        if (o.userId !== uid) {
+          clearProof?.();
+          root.innerHTML = unavailable();
+          return;
+        }
+        const key = JSON.stringify([
+          o.status,
+          o.paymentMethod,
+          o.paymentStatus,
+          o.proofId,
+          o.rejectionReason,
+          o.merchantName,
+          o.upiId,
+          o.totalAmount,
+        ]);
+        const previous = key === paymentKey && $("#upi-qr-panel", root);
+        paymentKey = key;
+        root.innerHTML = orderView(o);
+        if (previous) {
+          $("#upi-qr-panel", root).replaceWith(previous);
+          const pay = $(".upi-pay", previous);
+          if (pay) pay.hidden = false;
+        } else {
+          clearProof?.();
+          clearProof = bindProof(o);
+        }
+        const receipt = $("#receipt", root);
+        if (receipt) bindReceipt(receipt, o);
+        bindReviews(id);
+      }
+      function connect() {
+        unsubscribe?.();
+        unsubscribe = onSnapshot(
+          doc(db, "orders", id),
+          { includeMetadataChanges: true },
+          receive,
+          (error) => {
+            clearProof?.();
+            notice.hidden = true;
+            root.innerHTML = error.code?.includes("permission-denied")
+              ? unavailable()
+              : '<div class="empty" role="alert">Order updates paused.<button class="under" data-reload>Reconnect</button></div>';
+          },
+        );
+      }
+      const resume = (event) => {
+        if (event.persisted) connect();
+      };
+      window.addEventListener("offline", pause);
+      window.addEventListener("online", connect);
+      window.addEventListener("pagehide", pause);
+      window.addEventListener("pageshow", resume);
+      connect();
+      watchPage(() => {
+        window.removeEventListener("offline", pause);
+        window.removeEventListener("online", connect);
+        window.removeEventListener("pagehide", pause);
+        window.removeEventListener("pageshow", resume);
+        unsubscribe();
+        clearProof?.();
+      });
+    },
+  };
+}
+
+function paymentInfo(o) {
+  if (["Cancelled", "Refunded"].includes(o.status)) return "";
+  if (o.paymentMethod === "COD") {
+    if (o.paymentStatus === "Paid") return "<p>Cash payment collected. Thank you.</p>";
+    if (o.status === "Delivered") return "<p>Waiting for collection confirmation.</p>";
+    return `<p>Your order has been placed. Pay ${money(o.totalAmount)} when it arrives.</p>`;
   }
-  if (!snapshot?.exists() || snapshot.data().userId !== s.user.uid)
-    return { html: empty("Order unavailable", "Check the ID and your account.", "/track-order", "Try again") };
-  const o = { ...snapshot.data(), id };
+  if (o.paymentMethod !== "UPI") return "";
+  if (o.status === "Pending" && ["Awaiting payment", "Rejected"].includes(o.paymentStatus)) return proof(o);
+  if (o.paymentStatus === "Pending Verification")
+    return `<p role="status">${o.proofId || o.paymentScreenshot ? "Screenshot" : "Payment reference"} submitted. We’ll verify your bank payment and update the status here. Please don’t pay again.</p>`;
+  return "";
+}
+function orderView(o) {
+  const id = o.id;
   const stage = stages.findIndex((st) => st.toLowerCase() === o.status?.toLowerCase());
-  const receipt = () => modal("Payment receipt", `<img src="${img(o.paymentScreenshot)}" alt="UPI receipt">`);
-  const html = section(
+  return section(
     location.search.includes("placed=1") ? "Order placed" : "Order details",
     `<div class="stack">
-    <p>Order ID · ${esc(id)} · ${time(o.createdAt)}</p><strong>${esc(o.status)} · ${esc(o.paymentStatus || o.paymentMethod)}</strong>
-    ${o.status !== "Cancelled" ? `<ol class="timeline">${stages.map((v, i) => `<li class="${i <= stage ? "done" : ""}">${v}</li>`).join("")}</ol>` : ""}
+    <div class="order-heading row">
+      <p>Order ID · ${esc(id)} · ${time(o.createdAt)}</p>
+      <strong id="payment-status" role="status">${esc(paymentLabel(o))}</strong>
+    </div>
+    ${paymentInfo(o)}
+    ${o.utrNumber ? `<p>UPI reference · ${esc(o.utrNumber)}</p>` : ""}
+    ${o.proofId || o.paymentScreenshot ? '<button id="receipt" class="under">View receipt</button>' : ""}
+    <strong>Order status · ${esc(o.status)}</strong>
+    ${!["Cancelled", "Refunded"].includes(o.status) ? `<ol class="timeline">${stages.map((v, i) => `<li class="${i <= stage ? "done" : ""}">${v}</li>`).join("")}</ol>` : ""}
     ${o.carrier || o.eta || o.trackingNumber ? `<p>${esc([o.carrier, o.trackingNumber, o.eta && "Estimated delivery " + o.eta].filter(Boolean).join(" · "))}</p>` : ""}
-    ${o.paymentStatus === "Awaiting payment" && o.status === "Pending" ? proof(o) : ""}
-    ${o.paymentScreenshot ? '<button id="receipt" class="under">View receipt</button>' : ""}
-    <div class="panel-box"><h2>Items</h2>${o.items
+    <div class="panel-box"><h2>Items</h2>${(o.items || [])
       .map(
         (i) => `<div class="order-line"><div>${esc(i.title)} · ${esc(i.variant)} × ${Number(i.qty)}</div>
     ${o.status === "Delivered" && product(i.productId) ? `<button class="under" data-review="${esc(i.productId)}">Review</button>` : ""}${money((i.unitPrice ?? i.price) * i.qty)}</div>`,
@@ -224,33 +347,44 @@ export async function order(id) {
     <div class="row">${link("/support", "Customer care", "under")}${link("/orders", "All orders", "under")}</div></div>`,
     "03 / Confirmation",
   );
-  return {
-    html,
-    bind() {
-      bindProof(o);
-      if ($("#receipt")) $("#receipt").onclick = receipt;
-      $$("[data-review]").forEach(
-        (b) =>
-          (b.onclick = () => {
-            modal(
-              "Review your purchase",
-              `<form id="review" class="stack">${select("rating", "Rating", [5, 4, 3, 2, 1], 5)}<label>Your review<textarea name="comment" required maxlength="1000" minlength="2"></textarea></label><button type="submit" class="btn">Submit review</button></form>`,
-            );
-            $("#review").onsubmit = (e) => {
-              e.preventDefault();
-              busy(e.target, async (d) => {
-                await call("review", {
-                  id,
-                  productId: b.dataset.review,
-                  rating: Number(d.rating),
-                  comment: d.comment,
-                });
-                close();
-                toast("Submitted for moderation.");
-              });
-            };
-          }),
-      );
-    },
+}
+function bindReceipt(button, o) {
+  button.onclick = async () => {
+    button.disabled = true;
+    button.textContent = "Loading receipt…";
+    try {
+      const url = await receiptUrl(o);
+      if (button.isConnected && o.userId === s.user?.uid)
+        modal("Payment receipt", `<img src="${img(url)}" alt="UPI receipt">`);
+    } catch (error) {
+      if (button.isConnected) toast(error.message);
+    } finally {
+      button.disabled = false;
+      button.textContent = "View receipt";
+    }
   };
+}
+function bindReviews(id) {
+  $$("[data-review]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        modal(
+          "Review your purchase",
+          `<form id="review" class="stack">${select("rating", "Rating", [5, 4, 3, 2, 1], 5)}<label>Your review<textarea name="comment" required maxlength="1000" minlength="2"></textarea></label><button type="submit" class="btn">Submit review</button></form>`,
+        );
+        $("#review").onsubmit = (e) => {
+          e.preventDefault();
+          busy(e.target, async (d) => {
+            await call("review", {
+              id,
+              productId: b.dataset.review,
+              rating: Number(d.rating),
+              comment: d.comment,
+            });
+            close();
+            toast("Submitted for moderation.");
+          });
+        };
+      }),
+  );
 }

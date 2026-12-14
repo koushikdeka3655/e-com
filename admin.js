@@ -13,7 +13,6 @@ import {
   refresh,
   input,
   select,
-  formData,
   busy,
   compressImageFile,
   rows,
@@ -21,6 +20,7 @@ import {
   time,
   money,
   empty,
+  watchPage,
 } from "./ui.js";
 import {
   db,
@@ -33,16 +33,20 @@ import {
   serverTimestamp,
   writeBatch,
   call,
+  onSnapshot,
+  receiptUrl,
   uploadCatalog,
   runTransaction,
 } from "./firebase.js";
 import { fields, stages } from "./commerce.js";
+import "./admin.css";
 
 const pages = {
   overview: "Overview",
   products: "Products",
   categories: "Categories",
   orders: "Orders",
+  payments: "Payment Verification",
   customers: "Customers",
   coupons: "Coupons",
   reviews: "Reviews",
@@ -76,7 +80,8 @@ const number = (k, t, v = 0, max = 10000000, min = 0) =>
   input(k, t, v, `required min="${min}" max="${max}"`, "number");
 const check = (k, label, checked) =>
   `<label class="inline"><input type="checkbox" name="${k}" ${checked ? "checked" : ""}>${esc(label)}</label>`;
-const area = (k, label, v) => `<label>${esc(label)}<textarea name="${k}" rows="4">${esc(v)}</textarea></label>`;
+const area = (k, label, v) =>
+  `<label>${esc(label)}<textarea name="${k}" rows="4">${esc(v)}</textarea></label>`;
 const submit = '<button class="btn" type="submit">Save changes</button>';
 const edit = (id, label = "Edit") => `<button class="under" data-edit-prod="${esc(id)}">${label}</button>`;
 const archive = (x) =>
@@ -87,11 +92,35 @@ const fetchAll = async (group) =>
   );
 const table = (heads, data) =>
   `<div class="table-wrap"><table><thead><tr>${heads.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>${data.map((r) => `<tr>${r.map((x) => `<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>${!data.length ? "<p>No records in this view.</p>" : ""}</div>`;
-const actual = (o) =>
-  !["Cancelled", "Refunded"].includes(o.status) &&
-  (o.paymentStatus === "Verified" ||
-    o.paymentStatus === "Paid" ||
-    (o.status === "Delivered" && o.paymentMethod === "COD"));
+const isClosed = (o) => ["Cancelled", "Refunded"].includes(o.status);
+const actual = (o) => !isClosed(o) && ["Verified", "Payment Verified", "Paid"].includes(o.paymentStatus);
+const needsReview = (o) =>
+  o.status === "Pending" && o.paymentMethod === "UPI" && o.paymentStatus === "Pending Verification";
+const canCollect = (o) =>
+  o.paymentMethod === "COD" &&
+  o.status === "Delivered" &&
+  ["Cash on Delivery", "Unpaid – Cash on Delivery"].includes(o.paymentStatus);
+const paymentStatus = (o) => {
+  if (o.paymentStatus === "Verified") return "Payment Verified";
+  if (o.paymentStatus === "Cash on Delivery") return "Unpaid – Cash on Delivery";
+  return o.paymentStatus || "Unknown";
+};
+const paymentFilters = [
+  "Pending Verification",
+  "Rejected",
+  "Payment Verified",
+  "Awaiting payment",
+  "Unpaid – Cash on Delivery",
+  "Paid",
+];
+const submitted = (o) =>
+  o.paymentSubmittedAt?.seconds
+    ? new Date(o.paymentSubmittedAt.seconds * 1000).toLocaleString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        dateStyle: "medium",
+        timeStyle: "short",
+      }) + " IST"
+    : "—";
 const sum = (orders) => orders.reduce((a, o) => a + Number(o.totalAmount || 0), 0);
 function overview(orders, users) {
   const paid = orders.filter(actual),
@@ -122,7 +151,7 @@ function overview(orders, users) {
   });
   return `<div class="metrics">${stats.map(([t, n]) => `<div class="panel-box"><small>${t}</small><strong>${n}</strong></div>`).join("")}</div>
     <div class="between"><h2>Sales performance</h2><button id="report" class="btn outline">Export CSV</button></div>
-    <small>Revenue includes verified payments and delivered COD orders, excluding cancellations and refunds.</small>
+    <small>Revenue includes verified payments and collected COD payments, excluding cancellations and refunds.</small>
     <div class="chart">${months.map(([m, total]) => `<div>${m}<progress aria-label="${m}" max="${Math.max(1, ...months.map((x) => x[1]))}" value="${total}"></progress>${money(total)}</div>`).join("")}</div>
     <div class="flexgrid"><div><h2>Low stock · 5 or fewer</h2>${table(
       ["Product", "Units"],
@@ -203,10 +232,11 @@ function settings(content) {
       .map(([k, t]) => check("section-" + k, t, !st.hiddenSections?.includes(k)))
       .join("")}</div>`
       : `
-    <h2>Payments & delivery</h2><div class="fields">${input("upiId", "Public UPI ID", st.upiId, 'pattern="[a-zA-Z0-9._\\-]+@[a-zA-Z0-9.\\-]+"')}
+    <h2>Payments & delivery</h2><div class="fields">${input("upiId", "Public UPI ID", st.upiId, 'maxlength=100 pattern="[a-zA-Z0-9._\\-]+@[a-zA-Z0-9.\\-]+"')}
+    ${input("merchantName", "Merchant name on UPI", st.merchantName || st.storeName || "VELORA", "maxlength=100")}
     ${check("codEnabled", "Cash on delivery", st.codEnabled !== false)}${number("shippingCharge", "Standard delivery (₹)", st.shippingCharge ?? 99)}
     ${input("expressCharge", "Express fee (blank to disable)", st.expressCharge, "min=0", "number")}
-    ${number("freeShippingThreshold", "Free standard delivery from (₹)", st.freeShippingThreshold ?? 0)}
+    ${input("freeShippingThreshold", "Free standard delivery from (₹, blank to disable)", st.freeShippingThreshold, "min=0 max=10000000", "number")}
     ${number("gstPercent", "GST (%)", st.gstPercent ?? 18, 100)}</div>
     ${area("pincodes", "Serviceable PIN codes, comma separated. Leave empty for unrestricted checkout.", escList(st.pincodes))}
     <h2>Customer care</h2><div class="fields">${input("email", "Support email", st.email, "", "email")}${input("phone", "Phone", st.phone)}
@@ -236,6 +266,8 @@ function bindSettings(content) {
         d.pincodes = list(d.pincodes);
         if (d.pincodes.some((x) => !/^[1-9]\d{5}$/.test(x))) throw Error("Check your PIN codes.");
         d.codEnabled = !!d.codEnabled;
+        d.merchantName = d.merchantName.trim();
+        if (d.upiId && !d.merchantName) throw Error("Enter the merchant name registered with UPI.");
         if (!d.codEnabled && !d.upiId) throw Error("Enable a payment method.");
         for (const k of ["shippingCharge", "freeShippingThreshold", "gstPercent", "expressCharge"])
           d[k] = d[k] === "" ? null : Number(d[k]);
@@ -347,49 +379,204 @@ function editor(type, x = {}) {
     });
   };
 }
-function manage(o) {
-  const checkPayment = o.paymentMethod === "UPI" && o.paymentStatus === "Pending Verification";
+function paymentList(orders) {
+  if (!orders.length) return '<p class="panel-box">No payments in this view.</p>';
+  return `<div class="payment-list">${orders
+    .map(
+      (o) =>
+        `<article class="panel-box payment-row">
+      <div><strong>${esc(o.shippingAddress?.fullName || o.userEmail)}</strong>
+        <small>${esc(o.id)}</small><small>${esc(o.shippingAddress?.phone)}</small>
+      </div>
+      <div><strong>${money(o.totalAmount)}</strong> · ${esc(o.paymentMethod)}
+        <small>${esc(o.paymentMethod === "UPI" ? submitted(o) : o.status)}</small>
+        ${o.utrNumber ? `<small>Ref. ${esc(o.utrNumber)}</small>` : ""}
+      </div>
+      <div><span class="${needsReview(o) || canCollect(o) ? "payment-due" : ""}">${esc(paymentStatus(o))}</span>
+        ${isClosed(o) && o.paymentMethod !== "COD" ? `<small>${esc(o.status)}</small>` : ""}
+      </div>
+      ${edit(o.id, needsReview(o) ? "Review payment" : canCollect(o) ? "Record collection" : "View details")}
+    </article>`,
+    )
+    .join("")}</div>`;
+}
+
+async function previewReceipt(o, pane) {
+  pane.innerHTML = '<p role="status">Loading screenshot…</p>';
+  try {
+    const url = await receiptUrl(o);
+    if (!pane.isConnected) return;
+    pane.innerHTML = `<div class="between">
+        <button class="under" id="receipt-zoom" aria-pressed="false" aria-controls="receipt-window">Enlarge</button>
+        <a class="under" id="receipt-download">Download screenshot</a>
+      </div>
+      <div id="receipt-window" tabindex="0" role="region" aria-label="Payment screenshot">
+        <img id="receipt-preview" alt="UPI payment screenshot">
+      </div>`;
+    const image = $("#receipt-preview", pane);
+    image.src = url;
+    await image.decode();
+    const download = $("#receipt-download", pane);
+    download.href = url;
+    download.download = "payment-" + o.id + "." + url.slice("data:image/".length, url.indexOf(";"));
+    $("#receipt-zoom", pane).onclick = (e) => {
+      const zoomed = $("#receipt-window", pane).classList.toggle("zoomed");
+      e.target.setAttribute("aria-pressed", String(zoomed));
+      e.target.textContent = zoomed ? "Fit to screen" : "Enlarge";
+    };
+  } catch {
+    pane.innerHTML = '<p role="alert">Could not load the screenshot.</p><button class="under">Retry</button>';
+    $("button", pane).onclick = () => previewReceipt(o, pane);
+  }
+}
+
+function decisionForm(o) {
+  if (canCollect(o))
+    return `<form id="collect" class="stack">
+    <label class="inline"><input type="checkbox" id="cash-collected" required>
+      <span>I received ${money(o.totalAmount)} on delivery.</span></label>
+    <button type="submit" class="btn">Mark as collected</button></form>`;
+  if (!needsReview(o)) return "";
+  return `<form id="decision" class="stack">
+      <p>Check the bank statement for the amount, payee and transaction reference. A screenshot alone cannot confirm payment.</p>
+      <label class="inline"><input type="checkbox" id="bank-credit" required>
+        <span>I independently verified the credit of ${money(o.totalAmount)}.</span></label>
+      <div class="payment-actions">
+        <button type="submit" class="btn">Approve Payment</button>
+        <button type="button" class="btn outline" id="reject">Reject Payment</button>
+      </div>
+    </form>
+    <form id="rejection" class="stack" hidden>
+      <label>Rejection reason<textarea name="reason" maxlength="500" required></textarea></label>
+      <p>The customer will see this reason and can upload a replacement screenshot for this order.</p>
+      <div class="payment-actions">
+        <button type="submit" class="btn">Request re-upload</button>
+        <button type="button" class="btn outline" id="cancel-rejection">Cancel</button>
+      </div>
+    </form>`;
+}
+
+function bindManageForm(o, form, decision) {
+  if (!form) return;
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    busy(form, async (data) => {
+      if (decision === "Rejected" && !data.reason.trim()) throw Error("Enter the reason for rejection.");
+      if (
+        !decision &&
+        isClosed(data) &&
+        !confirm("Confirm closure? Refunds must be handled with the payment provider.")
+      )
+        return;
+      const payload = !decision
+        ? data
+        : decision === "Collected"
+          ? { decision }
+          : { decision, proofId: o.proofId || "", reason: data.reason?.trim() || "" };
+      const submit = $("button[type=submit]", form);
+      const original = submit.textContent;
+      submit.textContent = "Saving…";
+      const alternatives = $$("button:not(:disabled)", form.closest("[data-managing]"));
+      alternatives.forEach((b) => (b.disabled = true));
+      try {
+        await call("manage", { id: o.id, ...payload });
+        if (form.isConnected) {
+          close();
+          toast(
+            {
+              Verified: "Payment verified.",
+              Rejected: "Screenshot re-upload requested.",
+              Collected: "COD payment collected.",
+            }[decision] || "Order updated.",
+          );
+        }
+      } finally {
+        submit.textContent = original;
+        alternatives.forEach((b) => (b.disabled = false));
+      }
+    });
+  };
+}
+
+function paymentDetails(o) {
+  const hasImage = o.proofId || o.paymentScreenshot;
+  const details = [
+    ["Order ID", o.id],
+    ["Order status", o.status],
+    ["Customer", o.shippingAddress?.fullName],
+    ["Mobile", o.shippingAddress?.phone],
+    ["Email", o.userEmail],
+    ...(o.paymentMethod === "UPI"
+      ? [
+          ["Payee", [o.merchantName, o.upiId].filter(Boolean).join(" · ")],
+          ["Transaction reference", o.utrNumber],
+          ["Submitted", submitted(o)],
+        ]
+      : []),
+    ...(o.rejectionReason ? [["Rejection reason", o.rejectionReason]] : []),
+  ];
   modal(
-    "Order " + o.id,
-    `<div class="stack"><p>${esc(o.userEmail)}<br>${esc(fields.map((k) => o.shippingAddress?.[k]).join(", "))}</p>
+    "Payment details",
+    `<div class="payment-detail ${hasImage ? "with-receipt" : ""}" data-managing="${esc(o.id)}">
+    ${hasImage ? '<div id="admin-receipt"></div>' : ""}
+    <div class="stack">
+      <div><h2>${money(o.totalAmount)} · ${esc(o.paymentMethod)}</h2><strong>${esc(paymentStatus(o))}</strong></div>
+      <dl>${details.map(([key, value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value || "—")}</dd></div>`).join("")}</dl>
+      ${o.paymentMethod === "UPI" && !hasImage ? "<small>No screenshot submitted.</small>" : ""}
+      ${decisionForm(o)}
+      <button class="under" id="open-order">Manage order</button>
+    </div>
+  </div>`,
+    hasImage ? "wide" : "",
+  );
+  if (hasImage) previewReceipt(o, $("#admin-receipt"));
+  $("#open-order").onclick = () => manage(o);
+  if ($("#reject")) {
+    $("#reject").onclick = () => {
+      $("#decision").hidden = true;
+      $("#rejection").hidden = false;
+      $("#rejection textarea").focus();
+    };
+    $("#cancel-rejection").onclick = () => {
+      $("#rejection").hidden = true;
+      $("#decision").hidden = false;
+      $("#reject").focus();
+    };
+  }
+  bindManageForm(o, $("#decision"), "Verified");
+  bindManageForm(o, $("#rejection"), "Rejected");
+  bindManageForm(o, $("#collect"), "Collected");
+}
+
+function manage(o) {
+  const statusOptions =
+    o.paymentMethod === "UPI" && !actual(o)
+      ? ["Pending", "Cancelled"]
+      : o.status === "Delivered"
+        ? ["Delivered", "Refunded"]
+        : statuses;
+  modal(
+    "Manage order",
+    `<div class="stack" data-managing="${esc(o.id)}"><strong>Order ${esc(o.id)}</strong>
+    <p>${esc(o.userEmail)}<br>${esc(fields.map((k) => o.shippingAddress?.[k]).join(", "))}</p>
     <p>Billing · ${esc(typeof o.billingAddress === "string" ? o.billingAddress : fields.map((k) => o.billingAddress?.[k]).join(", "))}</p>
-    ${o.items.map((x) => `<div>${esc(x.title)} · ${esc(x.variant)} × ${Number(x.qty)}</div>`).join("")}
-    <strong>${money(o.totalAmount)} · ${esc(o.shippingMethod)} · ${esc(o.paymentStatus || o.paymentMethod)}</strong>
-    ${o.utrNumber ? `<p>UPI reference · ${esc(o.utrNumber)}</p>` : ""}
-    ${o.paymentScreenshot ? `<img src="${img(o.paymentScreenshot)}" alt="Payment proof">` : ""}
+    ${(o.items || []).map((x) => `<div>${esc(x.title)} · ${esc(x.variant)} × ${Number(x.qty)}</div>`).join("")}
+    <div><strong>${money(o.totalAmount)} · ${esc(o.shippingMethod)} · ${esc(o.paymentMethod)} · ${esc(paymentStatus(o))}</strong>
+    <br><button class="under" id="open-payment">${needsReview(o) ? "Review payment" : canCollect(o) ? "Record COD collection" : "View payment"}</button></div>
     ${
-      checkPayment
-        ? `<form id="decision" class="stack">${select("decision", "Check the bank statement first", ["Verified", "Rejected"])}
-    <label class="inline"><input type="checkbox" required>I checked the reference, amount and bank credit.</label><button type="submit" class="btn">Record decision</button></form>`
-        : ""
-    }
-    ${
-      ["Cancelled", "Refunded"].includes(o.status)
+      isClosed(o)
         ? ""
-        : `<form id="shipment" class="stack">${select("status", "Order status", statuses, o.status)}
+        : `<form id="shipment" class="stack">${select("status", "Order status", statusOptions, o.status)}
       ${input("carrier", "Carrier", o.carrier)}${input("trackingNumber", "Tracking number", o.trackingNumber)}
       ${input("eta", "Estimated delivery", o.eta, "", "date")}${input("invoiceUrl", "Protected invoice URL", o.invoiceUrl, "", "url")}${submit}</form>`
-    }</div>`,
+    }
+    </div>`,
   );
-  $$("#shipment,#decision").forEach(
-    (f) =>
-      (f.onsubmit = (e) => {
-        e.preventDefault();
-        busy(f, async (d) => {
-          if (
-            ["Cancelled", "Refunded"].includes(d.status) &&
-            !confirm("Confirm closure? Refunds must be handled with the payment provider.")
-          )
-            return;
-          await call("manage", { id: o.id, ...d });
-          close();
-          refresh();
-          toast("Order updated.");
-        });
-      }),
-  );
+  $("#open-payment").onclick = () => paymentDetails(o);
+  bindManageForm(o, $("#shipment"));
 }
 function records(page, data) {
+  if (page === "payments") return paymentList(data);
   if (page === "products")
     return table(
       ["Product", "Category", "Price", "Stock", "Actions"],
@@ -413,7 +600,7 @@ function records(page, data) {
         esc(o.id) + "<small>" + time(o.createdAt) + "</small>",
         esc(o.userEmail),
         money(o.totalAmount),
-        esc(o.status) + "<small>" + esc(o.paymentStatus) + "</small>",
+        esc(o.status) + "<small>" + esc(o.paymentMethod) + " · " + esc(paymentStatus(o)) + "</small>",
         edit(o.id, "Manage") + " " + archive(o),
       ]),
     );
@@ -443,46 +630,100 @@ function records(page, data) {
     ]),
   );
 }
+function watchOrders(target, draw) {
+  target.innerHTML = '<p role="status">Loading orders…</p>';
+  watchPage(
+    onSnapshot(
+      collection(db, "orders"),
+      (snapshot) => {
+        if (!target.isConnected) return;
+        const active = $("#overlay [data-managing]");
+        if (
+          active &&
+          !$("[data-busy]", active) &&
+          snapshot.docChanges?.().some((change) => change.doc.id === active.dataset.managing)
+        ) {
+          close();
+          toast("This order changed. Open it again to see the latest details.");
+        }
+        draw(rows(snapshot).sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)));
+      },
+      () => {
+        if (!target.isConnected) return;
+        if ($("#overlay [data-managing]")) close();
+        target.innerHTML =
+          '<p role="alert">Order updates are unavailable. <button class="under" data-reload>Reload</button></p>';
+        $$(".admin input, .admin select, #bulk").forEach((el) => (el.disabled = true));
+      },
+    ),
+  );
+}
 export async function admin(route) {
   if (s.profile?.role !== "admin") throw Error("Access restricted.");
   const page = route.split("/")[2] || "overview";
   if (!Object.hasOwn(pages, page)) return { html: empty("Page unavailable") };
-  const group = page === "customers" ? "users" : page,
+  const group = page === "customers" ? "users" : page === "payments" ? "orders" : page,
     form = ["settings", "content"].includes(page);
   let body,
     data = [],
     bind;
   if (page === "overview") {
-    const [orders, users] = await Promise.all([fetchAll("orders"), fetchAll("users")]);
-    body = overview(orders, users);
-    bind = () => ($("#report").onclick = () => report(orders));
+    const users = await fetchAll("users");
+    body = '<div id="overview" class="stack"></div>';
+    bind = () =>
+      watchOrders($("#overview"), (orders) => {
+        $("#overview").innerHTML = overview(orders, users);
+        $("#report").onclick = () => report(orders);
+      });
   } else if (form) {
     body = settings(page === "content");
     bind = () => bindSettings(page === "content");
   } else {
-    data = s["all" + group] || (await fetchAll(group));
+    if (group !== "orders") data = s["all" + group] || (await fetchAll(group));
     const create = ["products", "categories", "coupons"].includes(page),
       archiveable = !["reviews", "coupons"].includes(page);
-    const filter = page === "orders" ? statuses : page === "customers" ? ["admin", "customer"] : [];
+    const filter =
+      page === "orders"
+        ? statuses
+        : page === "payments"
+          ? paymentFilters
+          : page === "customers"
+            ? ["admin", "customer"]
+            : [];
     body = `<div class="row">${input("search", "Find", new URLSearchParams(location.search).get("q"), 'id="find"')}
       ${filter.length ? select("filter", "Filter", ["All", ...filter], "All", 'id="filter"') : ""}
       ${archiveable ? check("archive", "Archived", false) : ""}${create ? '<button class="btn" id="create">Add new</button>' : ""}
       ${["orders", "customers"].includes(page) ? '<button class="under" id="bulk">Archive filtered</button>' : ""}</div><div id="records"></div>`;
     bind = () => {
-      let filtered;
+      let filtered = [];
       function draw() {
         const q = $("#find").value.toLowerCase(),
           filter = $("#filter")?.value;
         filtered = data.filter(
           (x) =>
             !!x.archived === !!$('[name="archive"]')?.checked &&
-            (!filter || filter === "All" || [x.status, x.role].includes(filter)) &&
-            [x.id, x.userEmail, x.name, x.title, x.categoryName, x.email, x.code, x.comment]
+            (!filter ||
+              filter === "All" ||
+              (page === "payments" ? paymentStatus(x) === filter : [x.status, x.role].includes(filter))) &&
+            [
+              x.id,
+              x.userEmail,
+              x.name,
+              x.title,
+              x.categoryName,
+              x.email,
+              x.code,
+              x.comment,
+              x.shippingAddress?.fullName,
+              x.shippingAddress?.phone,
+              x.utrNumber,
+              x.paymentMethod,
+            ]
               .join(" ")
               .toLowerCase()
               .includes(q),
         );
-        $("#records").innerHTML = `<p>${filtered.length} records</p>` + records(page, filtered);
+        $("#records").innerHTML = `<p role="status">${filtered.length} records</p>` + records(page, filtered);
       }
       $$("#find,#filter,[name=archive]").forEach((el) => (el.oninput = draw));
       if (create) $("#create").onclick = () => editor(group);
@@ -508,13 +749,27 @@ export async function admin(route) {
           await updateDoc(doc(db, group, x.id), { archived: !x.archived });
           refresh();
         } else if (create) editor(group, x);
+        else if (page === "payments") paymentDetails(x);
         else if (page === "orders") manage(x);
         else if (page === "reviews") {
           await updateDoc(doc(db, group, x.id), { approved: !x.approved });
           refresh();
         }
       };
-      draw();
+      if (group === "orders")
+        watchOrders($("#records"), (orders) => {
+          data =
+            page === "payments"
+              ? orders.sort(
+                  (a, b) =>
+                    Number(needsReview(b)) - Number(needsReview(a)) ||
+                    (b.paymentSubmittedAt?.seconds || b.createdAt?.seconds || 0) -
+                      (a.paymentSubmittedAt?.seconds || a.createdAt?.seconds || 0),
+                )
+              : orders;
+          draw();
+        });
+      else draw();
     };
   }
   return {
@@ -522,7 +777,11 @@ export async function admin(route) {
       pages,
     )
       .map(([k, t]) =>
-        link(k === "overview" ? "/admin" : "/admin/" + k, t, "admin-nav-link " + (k === page ? "active" : "")),
+        link(
+          k === "overview" ? "/admin" : "/admin/" + k,
+          t,
+          "admin-nav-link " + (k === page ? "active" : ""),
+        ),
       )
       .join("")}</nav>
     <div class="stack"><span class="kicker">Velora / Studio</span><h1>${pages[page]}</h1>${body}</div></section>`,
