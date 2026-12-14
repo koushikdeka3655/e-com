@@ -2,18 +2,32 @@
 import { initializeApp, deleteApp } from "firebase/app";
 import { getFirestore, connectFirestoreEmulator, doc, setDoc, updateDoc, getDoc } from "firebase/firestore";
 import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword } from "firebase/auth";
-import { connectFunctionsEmulator, getFunctions, httpsCallable } from "firebase/functions";
 import { initializeApp as initAdmin } from "firebase-admin/app";
 import { getFirestore as adminDb } from "firebase-admin/firestore";
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import { connectStorageEmulator, getStorage, ref, getBytes, uploadBytes } from "firebase/storage";
-import { createHash } from "node:crypto";
 
 const projectId = "demo-velora";
 process.env.FIRESTORE_EMULATOR_HOST = "127.0.0.1:8180";
 const db = adminDb(initAdmin({ projectId }));
 const apps = [];
+async function invoke(data, user) {
+  const headers = { "Content-Type": "application/json" };
+  if (user) headers.Authorization = "Bearer " + (await user.getIdToken());
+  const response = await fetch("http://127.0.0.1:5199/api/store", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ data }),
+    signal: AbortSignal.timeout(30000),
+  });
+  const { result, error } = await response.json();
+  if (error) {
+    assert.equal(response.ok, false);
+    throw Object.assign(new Error(error.message), { code: error.status, httpStatus: response.status });
+  }
+  assert.equal(response.status, 200);
+  return result;
+}
 async function customer() {
   const id = crypto.randomUUID(),
     app = initializeApp({ projectId, apiKey: "demo-only" }, id);
@@ -22,14 +36,9 @@ async function customer() {
   connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
   const client = getFirestore(app);
   connectFirestoreEmulator(client, "127.0.0.1", 8180);
-  const storage = getStorage(app, "gs://demo-velora.appspot.com");
-  connectStorageEmulator(storage, "127.0.0.1", 9199);
-  const fn = getFunctions(app, "asia-south1");
-  connectFunctionsEmulator(fn, "127.0.0.1", 5001);
   const email = id + "@example.test";
-  const {
-    user: { uid },
-  } = await createUserWithEmailAndPassword(auth, email, crypto.randomUUID());
+  const { user } = await createUserWithEmailAndPassword(auth, email, crypto.randomUUID());
+  const { uid } = user;
   const profile = doc(client, "users", uid);
   const data = { uid, email, name: "Test", role: "customer", addresses: [] };
   await assert.rejects(setDoc(profile, { ...data, role: "admin" }), { code: "permission-denied" });
@@ -39,23 +48,20 @@ async function customer() {
   return {
     uid,
     client,
-    storage,
-    invoke: async (data) => (await httpsCallable(fn, "storeAction")(data)).data,
+    invoke: (data) => invoke(data, user),
   };
 }
 try {
   const a = await customer(),
     b = await customer(),
     pid = crypto.randomUUID();
-  await db
-    .doc("settings/store")
-    .set({
-      shippingCharge: 99,
-      gstPercent: 18,
-      freeShippingThreshold: 1000,
-      upiId: "test@example",
-      merchantName: "Test Merchant",
-    });
+  await db.doc("settings/store").set({
+    shippingCharge: 99,
+    gstPercent: 18,
+    freeShippingThreshold: 1000,
+    upiId: "test@example",
+    merchantName: "Test Merchant",
+  });
   await db
     .doc("products/" + pid)
     .set({ title: "Test", price: 800, stock: 3, variants: ["M", "L"], discountPercent: 10 });
@@ -83,6 +89,10 @@ try {
   await assert.rejects(setDoc(doc(a.client, "orders", payload.id), { userId: a.uid }), {
     code: "permission-denied",
   });
+  await assert.rejects(invoke({ ...payload, uid: a.uid, role: "admin" }), {
+    code: "UNAUTHENTICATED",
+    httpStatus: 401,
+  });
   const q = await a.invoke({ action: "quote", items });
   assert.equal(q.totalAmount, 1699);
   await assert.rejects(a.invoke({ ...payload, expected: 1 }), /total has changed/);
@@ -97,7 +107,7 @@ try {
   await assert.rejects(getDoc(doc(b.client, "orders", order.id)), { code: "permission-denied" });
   await assert.rejects(updateDoc(owned, { paymentStatus: "Verified" }), { code: "permission-denied" });
   await assert.rejects(a.invoke({ action: "manage", id: order.id, decision: "Verified" }), {
-    code: "functions/permission-denied",
+    code: "PERMISSION_DENIED",
   });
   const before = (await getDoc(owned)).data();
   assert.equal(before.paymentStatus, "Awaiting payment");
@@ -125,20 +135,25 @@ try {
   const read = { action: "receipt", id: order.id, proofId };
   const receipt = (await a.invoke(read)).image;
   assert.match(receipt, /^data:image\/webp;base64,/);
-  await assert.rejects(b.invoke(read), { code: "functions/permission-denied" });
-  const filePath =
-    "payment-proofs/" + createHash("sha256").update(order.id).digest("hex") + "/" + proofId + ".webp";
-  await assert.rejects(getBytes(ref(a.storage, filePath)), { code: "storage/unauthorized" });
-  await assert.rejects(uploadBytes(ref(a.storage, filePath), new Uint8Array([1])), {
-    code: "storage/unauthorized",
-  });
+  await assert.rejects(b.invoke(read), { code: "PERMISSION_DENIED" });
+  const privateDoc = db.doc("_receipts/" + order.id);
+  const saved = (await privateDoc.get()).data();
+  assert.equal(saved.userId, a.uid);
+  assert.equal(saved.proofId, proofId);
+  assert.ok(saved.submittedAt.seconds);
+  assert.ok(saved.bytes.length <= 850 * 1024);
+  assert.equal(saved.bytes.toString("base64"), receipt.split(",")[1]);
   await db.doc("users/" + b.uid).update({ role: "admin" });
   assert.equal((await b.invoke(read)).image, receipt);
-  await assert.rejects(getBytes(ref(b.storage, filePath)), { code: "storage/unauthorized" });
+  for (const { client } of [a, b]) {
+    const privateRef = doc(client, "_receipts", order.id);
+    await assert.rejects(getDoc(privateRef), { code: "permission-denied" });
+    await assert.rejects(setDoc(privateRef, { proofId: "invalid" }), { code: "permission-denied" });
+  }
   await assert.rejects(updateDoc(doc(b.client, "orders", order.id), { paymentStatus: "Payment Verified" }), {
     code: "permission-denied",
   });
-  console.log("PASS upload, owner and admin access, private storage and pending status");
+  console.log("PASS authenticated upload, private Firestore receipts and pending status");
   const manage = { action: "manage", id: order.id, proofId };
   await assert.rejects(b.invoke({ ...manage, status: "Delivered" }), /bank credit/);
   await assert.rejects(b.invoke({ ...manage, decision: "Rejected" }), /reason/);
@@ -150,6 +165,8 @@ try {
   assert.equal((await db.doc("products/" + pid).get()).data().stock, 1);
   const utr = crypto.randomUUID().replaceAll("-", "");
   const newProof = await a.invoke({ ...proof, utr });
+  assert.notEqual(newProof.proofId, proofId);
+  assert.equal((await privateDoc.get()).data().proofId, newProof.proofId);
   await assert.rejects(b.invoke({ ...manage, decision: "Verified" }), /changed/);
   await assert.rejects(b.invoke(read), /changed/);
   const approve = { ...manage, decision: "Verified", proofId: newProof.proofId };
@@ -174,13 +191,14 @@ try {
   assert.equal(unpaid.paymentStatus, "Unpaid – Cash on Delivery");
   assert.equal(unpaid.upiId, null);
   assert.equal(unpaid.proofId, undefined);
+  assert.equal((await db.doc("_receipts/" + cod.id).get()).exists, false);
   assert.equal(unpaid.totalAmount, 949);
   assert.equal((await db.doc("products/" + pid).get()).data().stock, 0);
   await assert.rejects(a.invoke({ ...proof, id: cod.id }), /not awaiting/);
   const collect = { action: "manage", id: cod.id, decision: "Collected" };
   await assert.rejects(b.invoke(collect), /delivered/);
   await b.invoke({ action: "manage", id: cod.id, status: "Delivered" });
-  await assert.rejects(a.invoke(collect), { code: "functions/permission-denied" });
+  await assert.rejects(a.invoke(collect), { code: "PERMISSION_DENIED" });
   await b.invoke(collect);
   await assert.rejects(b.invoke(collect), /unpaid/);
   assert.equal((await getDoc(codDoc)).data().paymentStatus, "Paid");

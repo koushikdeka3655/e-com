@@ -1,10 +1,11 @@
-import { getStorage } from "firebase-admin/storage";
-import { HttpsError } from "firebase-functions/v2/https";
+import { HttpsError } from "./api-errors.mjs";
 import { randomUUID, createHash } from "node:crypto";
 import sharp from "sharp";
 import { check } from "./commerce.js";
 
-const maxBytes = 5 * 1024 * 1024;
+// The browser compresses larger screenshots before base64 transport.
+const maxBytes = 3 * 1024 * 1024;
+const maxStoredBytes = 850_000;
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const imageError = "Choose a valid JPG, PNG or WEBP screenshot up to 5 MB and 25 megapixels.";
 
@@ -28,20 +29,29 @@ export async function normalizeReceipt(encoded) {
     const image = sharp(bytes, { failOn: "warning", limitInputPixels: 25000000 });
     const meta = await image.metadata();
     check(["jpeg", "png", "webp"].includes(meta.format) && (meta.pages || 1) === 1, imageError);
-    const webp = await image.rotate().flatten({ background: "#fff" }).webp({ quality: 94 }).toBuffer();
-    check(webp.length <= 7 * 1024 * 1024, imageError);
-    return webp;
+    // Keep text sharp on normal phone screenshots. Only retry at lower
+    // resolutions for images that would exceed the Firestore document budget.
+    for (const [side, quality] of [
+      [3600, 92],
+      [2600, 84],
+      [1920, 76],
+      [1280, 68],
+    ]) {
+      const webp = await image
+        .clone()
+        .rotate()
+        .resize({ width: side, height: side, fit: "inside", withoutEnlargement: true })
+        .flatten({ background: "#fff" })
+        .webp({ quality })
+        .toBuffer();
+      if (webp.length < maxStoredBytes) return webp;
+    }
   } catch {
     throw new RangeError(imageError);
   }
+  throw new RangeError("Crop the image to the payment details and upload it again.");
 }
 
-// Only the Admin SDK touches these objects. No signed URLs or download tokens.
-function receiptFile(id, proofId) {
-  return getStorage()
-    .bucket()
-    .file("payment-proofs/" + hash(id) + "/" + proofId + ".webp");
-}
 function canSubmit(order, uid) {
   check(
     order?.userId === uid &&
@@ -62,56 +72,41 @@ export async function submitReceipt(db, ref, data, uid, stamp) {
   const claim = utrNumber && ref("_payments", hash(utrNumber));
   const bytes = await normalizeReceipt(data.image);
   const proofId = randomUUID();
-  const file = receiptFile(r.id, proofId);
-  await file.save(bytes, {
-    resumable: false,
-    preconditionOpts: { ifGenerationMatch: 0 },
-    metadata: { contentType: "image/webp", cacheControl: "private, no-store" },
-  });
-  try {
-    // Storage is outside the transaction. Recheck ownership and version
-    // after upload so a concurrent submit or cancellation cannot win twice.
-    await db.runTransaction(async (tx) => {
-      const order = (await tx.get(r)).data();
-      canSubmit(order, uid);
-      check(order.proofId === before.proofId, "Payment details changed. Reload the order.");
-      if (claim) {
-        const existing = (await tx.get(claim)).data();
-        check(!existing || existing.id === r.id, "This payment reference has already been submitted.");
-        tx.set(claim, { id: r.id });
-      }
-      tx.update(r, {
-        utrNumber,
-        proofId,
-        paymentSubmittedAt: stamp(),
-        paymentStatus: "Pending Verification",
-        rejectionReason: null,
-        paymentReviewedAt: null,
-        paymentReviewedBy: null,
-        updatedAt: stamp(),
-      });
+  // Keep bytes off order listeners and overwrite the previous rejected
+  // screenshot in the same transaction as the payment state and UTR claim.
+  await db.runTransaction(async (tx) => {
+    const order = (await tx.get(r)).data();
+    canSubmit(order, uid);
+    check(order.proofId === before.proofId, "Payment details changed. Reload the order.");
+    if (claim) {
+      const existing = (await tx.get(claim)).data();
+      check(!existing || existing.id === r.id, "This payment reference has already been submitted.");
+      tx.set(claim, { id: r.id });
+    }
+    tx.set(ref("_receipts", r.id), { proofId, userId: uid, bytes, submittedAt: stamp() });
+    tx.update(r, {
+      utrNumber,
+      proofId,
+      paymentSubmittedAt: stamp(),
+      paymentStatus: "Pending Verification",
+      rejectionReason: null,
+      paymentReviewedAt: null,
+      paymentReviewedBy: null,
+      updatedAt: stamp(),
     });
-  } catch (error) {
-    // A lost commit acknowledgement is ambiguous. Never remove an object
-    // that may belong to a committed payment.
-    if (error instanceof RangeError) await remove(file);
-    throw error;
-  }
-  if (before.proofId) await remove(receiptFile(r.id, before.proofId));
+  });
   return { ok: true, proofId };
 }
-async function remove(file) {
-  try {
-    await file.delete({ ignoreNotFound: true });
-  } catch (error) {
-    console.error("Private proof cleanup failed", error.code);
-  }
-}
+
 export async function readReceipt(ref, data, uid) {
   const order = (await ref("orders", data.id).get()).data();
   if (!order || (order.userId !== uid && (await ref("users", uid).get()).data()?.role !== "admin"))
     throw new HttpsError("permission-denied", "Receipt unavailable.");
   check(order.proofId && order.proofId === data.proofId, "Receipt changed. Reload the order.");
-  const [bytes] = await receiptFile(data.id, order.proofId).download();
-  return { image: "data:image/webp;base64," + bytes.toString("base64") };
+  const receipt = (await ref("_receipts", data.id).get()).data();
+  check(
+    receipt?.proofId === order.proofId && receipt.userId === order.userId && Buffer.isBuffer(receipt.bytes),
+    "Receipt unavailable. Reload the order.",
+  );
+  return { image: "data:image/webp;base64," + receipt.bytes.toString("base64") };
 }

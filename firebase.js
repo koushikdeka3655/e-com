@@ -78,24 +78,61 @@ export {
   writeBatch,
 };
 export { onSnapshot } from "firebase/firestore";
-const region = "asia-south1";
-const endpoint = "https://" + region + "-" + app.options.projectId + ".cloudfunctions.net/storeAction";
-export async function call(action, data = {}) {
+const endpoint = "/api/store";
+
+// All privileged operations use the same authenticated server endpoint.
+// XHR exposes actual byte progress for receipt uploads.
+async function storeRequest(action, data, user, onPercent) {
+  if (!user && action !== "subscribe") throw Error("Please sign in to continue.");
+  let token;
   try {
-    const { getFunctions, httpsCallable } = await import("firebase/functions");
-    return (await httpsCallable(getFunctions(app, region), "storeAction")({ ...data, action })).data;
-  } catch (e) {
-    if (
-      [
-        "functions/failed-precondition",
-        "functions/unauthenticated",
-        "functions/resource-exhausted",
-        "functions/permission-denied",
-      ].includes(e.code)
-    )
-      throw Error(e.message);
-    throw Error("Store service unavailable. Please try again later.");
+    token = await user?.getIdToken();
+  } catch {
+    throw Error("Could not verify your account. Check your connection and sign in again.");
   }
+  if (user !== auth.currentUser) throw Error("Account changed. Reload the page and try again.");
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const retry = () =>
+      reject(
+        Error(
+          action === "proof"
+            ? "Could not confirm the upload. Check the order status before retrying. Do not pay again."
+            : "Could not reach the store. Check your internet connection and try again.",
+        ),
+      );
+    if (onPercent)
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) onPercent(Math.floor((event.loaded * 100) / event.total));
+      };
+    xhr.open("POST", endpoint);
+    if (token) xhr.setRequestHeader("Authorization", "Bearer " + token);
+    xhr.setRequestHeader("Content-Type", "application/json");
+    xhr.responseType = "json";
+    xhr.timeout = action === "proof" ? 150000 : 60000;
+    xhr.onerror = xhr.onabort = xhr.ontimeout = retry;
+    xhr.onload = () => {
+      const { result, error } = xhr.response || {};
+      if (xhr.status === 200 && result != null && (action !== "proof" || result.ok === true))
+        return resolve(result);
+      if (xhr.status === 404 || xhr.status === 405 || (xhr.status === 200 && !xhr.response))
+        return reject(Error("Store API missing. Ask the store owner to deploy /api/store on Vercel."));
+      if (xhr.status === 503)
+        return reject(
+          Error(
+            "Store setup incomplete. Ask the owner to check Firebase credentials in Vercel and redeploy.",
+          ),
+        );
+      if (xhr.status === 413) return reject(Error("Upload too large. Crop the screenshot and try again."));
+      if (xhr.status < 500 && error?.message) return reject(Error(error.message));
+      retry();
+    };
+    xhr.send(JSON.stringify({ data: { ...data, action } }));
+  });
+}
+
+export function call(action, data = {}) {
+  return storeRequest(action, data, auth.currentUser);
 }
 export async function uploadCatalog(image) {
   if (import.meta.env.VITE_CATALOG_STORAGE !== "true") return image;
@@ -105,48 +142,58 @@ export async function uploadCatalog(image) {
   return getDownloadURL(target);
 }
 
-// Use the authenticated callable protocol over XHR for byte-level upload progress.
-// The server validates and stores the file before it accepts the submission.
-export async function submitProof(id, file, utr, onPercent) {
-  const user = auth.currentUser;
-  if (!user) throw Error("Sign in to upload your receipt.");
+// 3 MiB expands to 4 MiB in JSON, leaving room under Vercel's 4.5 MB limit.
+// The server independently validates and normalizes the image before storage.
+const transportLimit = 3 * 1024 * 1024;
+async function prepareReceipt(file) {
   if (
     !file?.size ||
     file.size > 5 * 1024 * 1024 ||
     !["image/jpeg", "image/png", "image/webp"].includes(file.type)
   )
     throw Error("Choose a JPG, PNG or WEBP screenshot up to 5 MB.");
+  const url = URL.createObjectURL(file);
+  const image = new Image();
+  try {
+    image.src = url;
+    await image.decode().catch(() => {
+      throw Error("Could not read this screenshot. Please choose another image.");
+    });
+    const width = image.naturalWidth,
+      height = image.naturalHeight;
+    if (!width || !height || width * height > 25_000_000)
+      throw Error("Choose a screenshot up to 25 megapixels.");
+    if (file.size <= transportLimit) return file;
+    const canvas = document.createElement("canvas");
+    for (const edge of [3200, 2400, 1600]) {
+      const scale = Math.min(1, edge / Math.max(width, height));
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) break;
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+      if (blob?.size && blob.size <= transportLimit) return blob;
+    }
+    throw Error("Could not resize this screenshot. Crop it and try again.");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function submitProof(id, file, utr, onPercent) {
+  const user = auth.currentUser;
+  if (!user) throw Error("Sign in to upload your receipt.");
+  const blob = await prepareReceipt(file);
   const image = await new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result.split(",")[1]);
     reader.onerror = () => reject(Error("Could not read this file. Please choose another image."));
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(blob);
   });
-  const token = await user.getIdToken();
-  if (user !== auth.currentUser) throw Error("Sign in again to submit your receipt.");
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    const retry = () =>
-      reject(
-        Error("Could not confirm the upload. Check the order status before retrying. Do not pay again."),
-      );
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) onPercent(Math.floor((event.loaded * 100) / event.total));
-    };
-    xhr.open("POST", endpoint);
-    xhr.setRequestHeader("Authorization", "Bearer " + token);
-    xhr.setRequestHeader("Content-Type", "application/json");
-    xhr.responseType = "json";
-    xhr.timeout = 150000;
-    xhr.onerror = xhr.onabort = xhr.ontimeout = retry;
-    xhr.onload = () => {
-      if (xhr.status === 200 && xhr.response?.result?.ok) return resolve(xhr.response.result);
-      const error = xhr.response?.error;
-      if (xhr.status < 500 && error?.message) return reject(Error(error.message));
-      retry();
-    };
-    xhr.send(JSON.stringify({ data: { action: "proof", id, image, utr } }));
-  });
+  return storeRequest("proof", { id, image, utr }, user, onPercent);
 }
 
 export async function receiptUrl(order) {

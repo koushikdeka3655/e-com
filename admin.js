@@ -328,7 +328,7 @@ function editor(type, x = {}) {
         if (urls.some((u) => !secure(u))) throw Error("Only HTTPS image links are allowed.");
         const images = [...old.filter((_, i) => d["keep" + i]), ...urls];
         for (const file of form.elements.files.files) images.push(await upload(file));
-        if (images.join("").length > 820000) throw Error("Use fewer images or enable Firebase Storage.");
+        if (images.join("").length > 820000) throw Error("Use fewer or smaller images, or paste HTTPS image links.");
         if (isProduct) {
           if (!d.categorySlug) throw Error("Add a category first.");
           data = {

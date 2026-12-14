@@ -1,12 +1,38 @@
-import { initializeApp } from "firebase-admin/app";
+import { cert, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { HttpsError } from "./api-errors.mjs";
 import { createHash } from "node:crypto";
 import { address, check, serves, quote, stages, validId } from "./commerce.js";
 import { submitReceipt, readReceipt } from "./receipts.mjs";
 
-initializeApp();
-const db = getFirestore();
+// Loaded once per Vercel instance, never imported by the storefront.
+let db, auth;
+function connect() {
+  if (db) return;
+  try {
+    const local =
+      !process.env.VERCEL &&
+      process.env.GCLOUD_PROJECT === "demo-velora" &&
+      process.env.FIREBASE_AUTH_EMULATOR_HOST === "127.0.0.1:9099" &&
+      process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:8180";
+    let options;
+    if (local) {
+      options = { projectId: "demo-velora" };
+    } else {
+      if (process.env.FIREBASE_AUTH_EMULATOR_HOST || process.env.FIRESTORE_EMULATOR_HOST)
+        throw Error("Unexpected emulator setting");
+      const credentials = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || "{}");
+      if (credentials.project_id !== "e-com-198fb") throw Error("Wrong Firebase project");
+      options = { projectId: credentials.project_id, credential: cert(credentials) };
+    }
+    const app = initializeApp(options);
+    auth = getAuth(app);
+    db = getFirestore(app);
+  } catch {
+    throw new HttpsError("unavailable", "The store's Firebase server credentials are not configured.");
+  }
+}
 const stamp = () => FieldValue.serverTimestamp();
 const hash = (x) => createHash("sha256").update(x).digest("hex");
 const ref = (group, id) => {
@@ -246,37 +272,123 @@ async function orderAction(data, uid) {
     return { ok: true };
   });
 }
-export const storeAction = onCall(
-  { region: "asia-south1", maxInstances: 10, memory: "1GiB", concurrency: 2, timeoutSeconds: 120 },
-  async (req) => {
-    const d = req.data || {},
-      uid = req.auth?.uid;
-    try {
-      check(
-        ["quote", "place", "proof", "receipt", "review", "manage", "subscribe"].includes(d.action),
-        "Invalid request.",
+async function storeAction(d, token, ip) {
+  const uid = token?.uid;
+  check(
+    ["quote", "place", "proof", "receipt", "review", "manage", "subscribe"].includes(d.action),
+    "Invalid request.",
+  );
+  if (d.action === "subscribe") {
+    await limit("email:" + ip, 5);
+    const email = String(d.email || "")
+      .trim()
+      .toLowerCase();
+    check(email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), "Check email address.");
+    await ref("subscribers", hash(email)).set({ email, createdAt: stamp() }, { merge: true });
+    return { ok: true };
+  }
+  if (!uid) throw new HttpsError("unauthenticated", "Sign in to continue.");
+  await limit(uid + ":" + d.action, d.action === "place" ? 6 : d.action === "proof" ? 10 : 30);
+  if (d.action === "proof") return await submitReceipt(db, ref, d, uid, stamp);
+  if (d.action === "receipt") return await readReceipt(ref, d, uid);
+  return await (["quote", "place"].includes(d.action) ? checkout(d, uid, token) : orderAction(d, uid));
+}
+const statuses = {
+  "invalid-argument": 400,
+  "failed-precondition": 400,
+  unauthenticated: 401,
+  "permission-denied": 403,
+  "resource-exhausted": 429,
+  unavailable: 503,
+  internal: 500,
+};
+async function parseRequest(req) {
+  const limit = 4250000; // 3 MiB binary plus base64 expansion and JSON envelope
+  check(req.headers["content-type"]?.split(";")[0].trim() === "application/json", "Send JSON.");
+  check(!(Number(req.headers["content-length"]) > limit), "Request too large.");
+  if (req.body !== undefined) return req.body;
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    check(size <= limit, "Request too large.");
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new HttpsError("invalid-argument", "Invalid JSON.");
+  }
+}
+
+// A phone browser can check deployment and read permissions without
+// creating an order. Share one settings lookup per warm instance for 5 min.
+let nextCheck = 0,
+  readiness;
+async function checkStore() {
+  connect();
+  if (Date.now() >= nextCheck) {
+    nextCheck = Date.now() + 300000;
+    readiness = ref("settings", "store")
+      .get()
+      .then((doc) => doc.exists)
+      .catch(() => false);
+  }
+  if (!(await readiness)) {
+    nextCheck = Math.min(nextCheck, Date.now() + 30000);
+    throw new HttpsError("unavailable", "Check Firestore access and store settings.");
+  }
+}
+
+// Same-origin HTTP endpoint. Never trust a user ID, price or role supplied by the browser.
+export default async function handler(req, res) {
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (!["POST", "GET"].includes(req.method)) {
+    res.setHeader("Allow", "GET, POST");
+    res.statusCode = 405;
+    return res.end(JSON.stringify({ error: { status: "METHOD_NOT_ALLOWED", message: "Use GET or POST." } }));
+  }
+  try {
+    if (req.method === "GET") {
+      await checkStore();
+      return res.end(
+        JSON.stringify({
+          status: "Store API connected",
+          message: "Firestore settings are readable. No order or payment was created.",
+        }),
       );
-      if (d.action === "subscribe") {
-        await limit("email:" + req.rawRequest.ip, 5);
-        const email = String(d.email || "")
-          .trim()
-          .toLowerCase();
-        check(email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), "Check email address.");
-        await ref("subscribers", hash(email)).set({ email, createdAt: stamp() }, { merge: true });
-        return { ok: true };
-      }
-      if (!uid) throw new HttpsError("unauthenticated", "Sign in to continue.");
-      await limit(uid + ":" + d.action, d.action === "place" ? 6 : d.action === "proof" ? 10 : 30);
-      if (d.action === "proof") return await submitReceipt(db, ref, d, uid, stamp);
-      if (d.action === "receipt") return await readReceipt(ref, d, uid);
-      return await (["quote", "place"].includes(d.action)
-        ? checkout(d, uid, req.auth.token)
-        : orderAction(d, uid));
-    } catch (error) {
-      if (error instanceof RangeError) throw new HttpsError("failed-precondition", error.message);
-      if (error instanceof HttpsError) throw error;
-      console.error("Store action failed", d.action, error.code);
-      throw new HttpsError("internal", "Could not complete your request. Please retry.");
     }
-  },
-);
+    const d = (await parseRequest(req))?.data;
+    check(d && typeof d.action === "string", "Missing action.");
+    connect();
+    let token;
+    if (d.action !== "subscribe") {
+      const bearer = /^Bearer ([^\s]+)$/.exec(req.headers.authorization || "");
+      if (!bearer) throw new HttpsError("unauthenticated", "Sign in to continue.");
+      try {
+        token = await auth.verifyIdToken(bearer[1]);
+      } catch {
+        throw new HttpsError("unauthenticated", "Please sign in again.");
+      }
+    }
+    const ip = req.headers["x-vercel-forwarded-for"] || req.socket?.remoteAddress || "unknown";
+    const result = await storeAction(d, token, ip);
+    res.statusCode = 200;
+    res.end(JSON.stringify({ result }));
+  } catch (error) {
+    let failure = error;
+    if (error instanceof RangeError) failure = new HttpsError("failed-precondition", error.message);
+    if (!(failure instanceof HttpsError)) {
+      console.error("Store request failed", error.code || error.name);
+      failure = new HttpsError("internal", "Store request failed. Check the order before retrying.");
+    }
+    res.statusCode = statuses[failure.code] || 500;
+    res.end(
+      JSON.stringify({
+        error: { status: failure.code.toUpperCase().replaceAll("-", "_"), message: failure.message },
+      }),
+    );
+  }
+}

@@ -1,5 +1,6 @@
 // Run against the demo Firebase emulators only. No production credentials.
-// Exercise the real Auth, Firestore, callable SDK and XHR across two sessions.
+// Exercise Firebase Auth, Firestore and the same-origin store API across two sessions.
+import { readFile } from "node:fs/promises";
 import { createServer } from "vite";
 import { chromium, expect } from "@playwright/test";
 import { initializeApp } from "firebase-admin/app";
@@ -12,7 +13,12 @@ const app = initializeApp({ projectId: "demo-velora" });
 const db = getFirestore(app);
 const server = await createServer({
   configFile: false,
-  server: { host: "127.0.0.1", port: 5198, strictPort: true },
+  server: {
+    host: "127.0.0.1",
+    port: 5198,
+    strictPort: true,
+    proxy: { "/api/store": "http://127.0.0.1:5199" },
+  },
   cacheDir: "node_modules/.vite-emulator",
   plugins: [
     {
@@ -34,14 +40,8 @@ const server = await createServer({
           .replace(
             "const db = getFirestore(app);",
             `import {connectFirestoreEmulator} from "firebase/firestore";
-          import {getFunctions as createFunctions, connectFunctionsEmulator} from "firebase/functions";
           const db = getFirestore(app);
-          connectFirestoreEmulator(db, "127.0.0.1", 8180);
-          connectFunctionsEmulator(createFunctions(app, "asia-south1"), "127.0.0.1", 5001);`,
-          )
-          .replace(
-            /const endpoint = [^;]+;/,
-            'const endpoint = "http://127.0.0.1:5001/demo-velora/asia-south1/storeAction";',
+          connectFirestoreEmulator(db, "127.0.0.1", 8180);`,
           );
       },
     },
@@ -80,6 +80,9 @@ try {
     .set({ storeName: "Test", upiId: "test@example", shippingCharge: 99, gstPercent: 18 });
   await db.doc("products/" + pid).set({ title: "Test", slug: pid, stock: 2, price: 800 });
   await server.listen();
+  const health = await fetch("http://127.0.0.1:5198/api/store");
+  expect(health.status).toBe(200);
+  expect((await health.json()).status).toBe("Store API connected");
   const shop = await session("customer", "/checkout");
   const studio = await session("admin", "/admin/payments");
   async function fillAddress() {
@@ -104,10 +107,38 @@ try {
   await shop.click("#proof button[type=submit]");
   const state = shop.locator("#payment-status");
   await expect(state).toHaveText("Pending Verification", { timeout: 30000 });
-  await studio.click('[data-edit-prod="' + id + '"]');
-  await expect(studio.locator("#receipt-preview")).toHaveAttribute("src", /^data:image\/webp/, {
-    timeout: 30000,
+  async function reviewScreenshot() {
+    const row = studio.locator(".payment-row").filter({ hasText: id });
+    await expect(row).toContainText("Pending Verification", { timeout: 15000 });
+    await row.locator("[data-edit-prod]").click();
+    await expect(studio.locator("#receipt-preview")).toHaveAttribute("src", /^data:image\/webp/, {
+      timeout: 30000,
+    });
+  }
+  await reviewScreenshot();
+  await studio.click("#reject");
+  await studio.fill("#rejection textarea", "Include the full receipt");
+  await studio.click("#rejection [type=submit]");
+  await expect(studio.locator("dialog")).toBeHidden();
+  await expect(state).toHaveText("Rejected", { timeout: 15000 });
+  await expect(shop.locator("#upi-qr-canvas")).toHaveCount(0);
+  // Exercise the 5 MiB mobile limit with a valid JPEG padded beyond the transport limit.
+  const jpeg = await readFile("store.jpg");
+  const large = Buffer.concat([jpeg, Buffer.alloc(5 * 1024 * 1024 - jpeg.length)]);
+  await shop.setInputFiles("#proof [name=receipt]", {
+    name: "mobile.jpg",
+    mimeType: "image/jpeg",
+    buffer: large,
   });
+  const request = shop.waitForRequest("http://127.0.0.1:5198/api/store");
+  await shop.click("#proof button[type=submit]");
+  const sent = (await request).postDataJSON().data;
+  expect(sent.action).toBe("proof");
+  expect(sent.id).toBe(id);
+  expect(Buffer.byteLength(sent.image, "base64")).toBeLessThanOrEqual(3 * 1024 * 1024);
+  await expect(state).toHaveText("Pending Verification", { timeout: 30000 });
+  await reviewScreenshot();
+  console.log("PASS 5 MiB replacement screenshot resized for Vercel and submitted on the original order");
   await studio.check("#bank-credit");
   await studio.click("#decision [type=submit]");
   await expect(state).toHaveText("Payment Verified", { timeout: 15000 });

@@ -29,6 +29,8 @@ service cloud.firestore {
       allow read: if owner(uid);
       allow create, update: if owner(uid) && request.resource.data.productIds is list && request.resource.data.productIds.size() <= 500;
     }
+    // Only the authenticated server endpoint may access screenshot bytes.
+    match /_receipts/{id} { allow read, write: if false; }
     match /orders/{id} {
       allow read: if admin() || owner(resource.data.userId);
       allow update: if admin() && request.resource.data.archived is bool &&

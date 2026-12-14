@@ -1,49 +1,8 @@
 {
-  "functions": {
-    "source": ".",
-    "runtime": "nodejs24",
-    "ignore": [
-      ".env*",
-      ".firebase",
-      "node_modules",
-      "dist",
-      "test-results",
-      "playwright-report",
-      ".git",
-      ".vercel",
-      "*.log",
-      "*.zip",
-      "*.css",
-      "*.html",
-      "*.svg",
-      "*.webp",
-      "*.jpg",
-      "*.txt",
-      "*.md",
-      "*.spec.js",
-      "*.test.js",
-      "*.fixture.js",
-      "*.rules",
-      "*.config.js",
-      "app.js",
-      "check-backend.mjs",
-      "admin.js",
-      "account.js",
-      "bag.js",
-      "catalog.js",
-      "firebase.js",
-      "seo.js",
-      "ui.js",
-      "vercel.json"
-    ]
-  },
   "firestore": { "rules": "firestore.rules" },
-  "storage": { "rules": "storage.rules" },
   "emulators": {
     "auth": { "port": 9099 },
-    "functions": { "port": 5001 },
     "firestore": { "port": 8180 },
-    "storage": { "port": 9199 },
     "ui": { "enabled": false }
   }
 }
