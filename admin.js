@@ -38,6 +38,7 @@ import {
   runTransaction,
 } from "./firebase.js";
 import { fields, stages } from "./commerce.js";
+import { campaignPage, bindCampaigns } from "./newsletter-admin.js";
 import "./admin.css";
 
 const pages = {
@@ -48,6 +49,7 @@ const pages = {
   payments: "Payment Verification",
   customers: "Customers",
   newsletter: "VELORA Letters",
+  campaigns: "Offer campaigns",
   coupons: "Coupons",
   reviews: "Reviews",
   content: "Homepage",
@@ -899,8 +901,12 @@ export async function admin(route) {
           if (order) confirmOrderDeletion(order);
         };
       });
+  } else if (page === "campaigns") {
+    body = campaignPage();
+    bind = bindCampaigns;
   } else if (page === "newsletter") {
     body = `<p>View email addresses subscribed to VELORA Letters.</p>
+      ${link("/admin/campaigns", "Write and send offer emails →", "under")}
       ${input("letterSearch", "Search email", "", 'id="letter-search" placeholder="Search subscribers"', "search")}
       <div id="letter-records" aria-live="polite"><p role="status">Loading subscribers…</p></div>`;
     bind = watchNewsletter;

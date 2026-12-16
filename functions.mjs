@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { address, check, serves, quote, stages, validId } from "./commerce.js";
 import { submitReceipt, readReceipt } from "./receipts.mjs";
 import { deleteOrder } from "./order-deletion.mjs";
+import { newsletterActions, newsletterAction } from "./newsletter.mjs";
 
 // Parse only server-side configuration. Vercel and dotenv can preserve
 // escaped newlines differently when pasting a multi-line service key.
@@ -321,6 +322,17 @@ async function orderAction(data, uid) {
 }
 async function storeAction(d, token, ip) {
   const uid = token?.uid;
+  if (newsletterActions.has(d.action)) {
+    if (d.action === "unsubscribe") await limit("unsubscribe:" + ip, 30);
+    else {
+      if (!uid || (await ref("users", uid).get()).data()?.role !== "admin")
+        throw new HttpsError("permission-denied", "Administrator access required.");
+      await limit(uid + ":" + d.action, d.action === "newsletterStep" ? 120 : d.action === "newsletterTest" ? 3 : 30);
+    }
+    return await newsletterAction(d.action, d, {
+      db, ref, stamp, secret: configuration()?.privateKey || "demo-velora-newsletter-test",
+    });
+  }
   check(
     ["quote", "place", "proof", "receipt", "review", "manage", "subscribe", "deleteOrder"].includes(d.action),
     "Invalid request.",
@@ -417,7 +429,7 @@ export default async function handler(req, res) {
     check(d && typeof d.action === "string", "Missing action.");
     await connect();
     let token;
-    if (d.action !== "subscribe") {
+    if (!["subscribe", "unsubscribe"].includes(d.action)) {
       const bearer = /^Bearer ([^\s]+)$/.exec(req.headers.authorization || "");
       if (!bearer) throw new HttpsError("unauthenticated", "Sign in to continue.");
       try {

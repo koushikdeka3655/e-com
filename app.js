@@ -139,7 +139,7 @@ function menus() {
     .map((k) => link(s.store[k], k))
     .join("");
   $("footer").innerHTML = `<section class="newsletter-band"><div class="wrap">
-    <div><span class="kicker">The VELORA journal</span><h2>Velora letters</h2><p>Receive collection news by email.</p></div>
+    <div><span class="kicker">The VELORA journal</span><h2>Velora letters</h2><p>Receive collection news and offers by email.</p></div>
     <form id="newsletter" class="row"><input type="email" required name="email" aria-label="Email for newsletter" placeholder="Email address" autocomplete="email">${button("arrow", "Subscribe").replace('type="button"', 'type="submit"')}</form>
     </div></section><div class="wrap">
     <div class="footer-main"><div><a href="/" class="brand">VELORA</a><p>A considered edit for everyday living.</p><div class="row">${socials}</div></div>
@@ -347,6 +347,24 @@ async function render() {
     } else if (route === "/checkout") {
       html = checkout();
       bind = bindCheckout;
+    } else if (route === "/unsubscribe") {
+      html = section("Unsubscribe from VELORA Letters",
+        '<form id="unsubscribe-form" class="stack narrow"><p>Confirm to stop receiving newsletter emails.</p><button class="btn" type="submit">Unsubscribe</button></form>');
+      bind = () => {
+        const form = $("#unsubscribe-form");
+        form.onsubmit = async (event) => {
+          event.preventDefault();
+          const button = $("button", form);
+          button.disabled = true;
+          try {
+            await call("unsubscribe", { token: new URLSearchParams(location.search).get("token") });
+            form.innerHTML = "<p role=\"status\">You have been unsubscribed.</p>";
+          } catch (error) {
+            toast(error.message || "Could not unsubscribe. Please try again.");
+            button.disabled = false;
+          }
+        };
+      };
     } else if (route === "/wishlist") {
       const list = s.wishlist.map(product).filter(Boolean);
       html = section(

@@ -149,6 +149,19 @@ export async function receiptUrl(order) {
 }
 export async function call(action, d) {
   if (sessionStorage.getItem("fail")) throw Error("Service unavailable.");
+  if (action.startsWith("newsletter")) {
+    if (docs.users.test.role !== "admin") throw Error("Administrator access required.");
+    if (action === "newsletterStatus") return { sendingConfigured: false, aiConfigured: false, sender: "" };
+    if (action === "newsletterList") return { campaigns: Object.values(docs.campaigns || {}) };
+    if (action === "newsletterDraft") return { subject: "VELORA · " + d.title, body: d.details, source: "template" };
+    if (action === "newsletterSave") {
+      const id = d.id || crypto.randomUUID();
+      docs.campaigns ||= {};
+      docs.campaigns[id] = { ...d, id, state: "draft" };
+      return { id };
+    }
+    throw Error("Gmail is not connected.");
+  }
   if (action === "subscribe") return { ok: true };
   if (action === "deleteOrder") {
     if (docs.users.test.role !== "admin") throw Error("Administrator access required.");

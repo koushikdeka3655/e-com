@@ -100,7 +100,7 @@ const supportCodes = new Set([
 // All privileged operations use the same authenticated server endpoint.
 // XHR exposes actual byte progress for receipt uploads.
 async function storeRequest(action, data, user, onPercent) {
-  if (!user && action !== "subscribe") throw Error("Please sign in to continue.");
+  if (!user && !["subscribe", "unsubscribe"].includes(action)) throw Error("Please sign in to continue.");
   let token;
   try {
     token = await user?.getIdToken();

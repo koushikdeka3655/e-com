@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build && node seo.js",
     "preview": "vite preview",
-    "test": "node --no-require-module --test commerce.test.js receipts.test.js api.test.js && playwright test",
+    "test": "node --no-require-module --test commerce.test.js receipts.test.js api.test.js newsletter.test.js && playwright test",
     "test:firebase": "firebase emulators:exec --project demo-velora --only auth,firestore \"node --no-require-module server.test.js\"",
     "check:backend": "node check-backend.mjs",
     "start": "node start.mjs"
@@ -19,6 +19,7 @@
     "@img/sharp-wasm32": "0.35.6",
     "firebase": "^13.5.0",
     "firebase-admin": "14.6.0",
+    "nodemailer": "^10.6.7",
     "qrcode": "^1.5.4",
     "sharp": "0.35.6",
     "sirv": "^3.0.2"

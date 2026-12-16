@@ -683,3 +683,20 @@ test("admin can view and search VELORA Letters subscribers", async ({ page }) =>
   await expect(page.locator("#letter-records")).toContainText("other@example.com");
   await expect(page.locator("#letter-records")).not.toContainText("reader@example.com");
 });
+
+test("admin can prepare and save an offer while sending is disconnected", async ({ page }) => {
+  await start(page, 390, "admin");
+  await page.goto("/admin/campaigns");
+  await expect(page.locator("#campaign-config")).toContainText("Gmail not connected");
+  await expect(page.locator("#send-letter")).toBeDisabled();
+  await page.locator('[name="title"]').fill("Winter offer");
+  await page.locator('[name="details"]').fill("10% off selected pieces until Friday.");
+  await page.locator("#generate-letter").click();
+  await expect(page.locator('[name="subject"]')).toHaveValue("VELORA · Winter offer");
+  await page.locator("#preview-letter").click();
+  await expect(page.getByRole("dialog")).toContainText("10% off selected pieces");
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await page.locator("#save-letter").click();
+  await expect(page.locator("#campaign-message")).toContainText("Draft saved");
+  await expect(page.locator("#campaign-list option")).toHaveCount(2);
+});
