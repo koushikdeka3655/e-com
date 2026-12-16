@@ -584,3 +584,22 @@ test("UPI QR falls back to SVG when canvas is unavailable", async ({ page }) => 
   await expect(page.locator("#upi-qr-canvas img")).toBeVisible();
   await expect(page.locator("#upi-deeplink-btn")).toHaveAttribute("href", /^upi:\/\/pay\?/);
 });
+
+test("password reset accepts an email and handles errors without revealing accounts", async ({ page }) => {
+  await start(page, 390);
+  await page.goto("/login");
+  await page.getByRole("button", { name: "Forgot password?" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Email address").fill("offline@example.test");
+  await dialog.getByRole("button", { name: "Send reset link" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Could not send");
+  await dialog.getByLabel("Email address").fill("missing@example.test");
+  await dialog.getByRole("button", { name: "Send reset link" }).click();
+  await expect(dialog.locator("#password-reset-form [role=status]")).toContainText("If this email is registered");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.getByLabel("Email address").fill("shopper@example.test");
+  await page.getByRole("button", { name: "Forgot password?" }).click();
+  await expect(dialog.getByLabel("Email address")).toHaveValue("shopper@example.test");
+  await dialog.getByRole("button", { name: "Send reset link" }).click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("reset-email"))).toBe("shopper@example.test");
+});

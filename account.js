@@ -84,11 +84,38 @@ export function bindAuth() {
   };
   $("#google").onclick = () => busy(f, () => signInWithPopup(auth, new GoogleAuthProvider()));
 }
-export async function reset() {
-  const email = s.user?.email || $("#login-email")?.value;
-  if (!email || !email.includes("@")) return toast("Enter your account email first.");
-  await sendPasswordResetEmail(auth, email);
-  toast("If the address is registered, check your email.");
+export function reset() {
+  const email = s.user?.email || $("#login-email")?.value.trim() || "";
+  modal(
+    "Reset password",
+    `<form id="password-reset-form" class="stack"><p>Enter your account email to receive a password reset link.</p>
+    ${input("email", "Email address", email, 'required autocomplete="email"', "email")}
+    <button class="btn" type="submit">Send reset link</button></form>`,
+  );
+  const form = $("#password-reset-form");
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    busy(form, async (data) => {
+      try {
+        await sendPasswordResetEmail(auth, data.email.trim());
+      } catch (error) {
+        if (error.code === "auth/user-not-found") {
+          // Keep the response identical for registered and unregistered addresses.
+        } else if (error.code === "auth/too-many-requests") {
+          throw Error("Too many attempts. Please try again later.");
+        } else if (error.code === "auth/invalid-email") {
+          throw Error("Enter a valid email address.");
+        } else {
+          throw Error("Could not send the reset link. Check your connection and try again.");
+        }
+      }
+      if (form.isConnected) {
+        form.innerHTML = `<p role="status">If this email is registered, a reset link will arrive shortly. Check your spam folder too.</p>
+          <button class="btn" type="button" data-close>Done</button>`;
+      }
+    });
+  };
+  $("input", form).focus();
 }
 export function dashboard() {
   if (!s.user) return signIn();

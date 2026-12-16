@@ -98,7 +98,11 @@ export const runTransaction = (_, fn) => fn({ get: getDoc, update: updateDoc, de
 export const addDoc = (group, data) => setDoc({ group, id: crypto.randomUUID() }, data);
 export const uploadCatalog = (data) => data;
 export const updateProfile = () => {};
-export const sendPasswordResetEmail = () => {};
+export const sendPasswordResetEmail = async (_, email) => {
+  if (email === "offline@example.test") throw Error("Network unavailable");
+  if (email === "missing@example.test") throw Object.assign(Error("Unknown user"), { code: "auth/user-not-found" });
+  sessionStorage.setItem("reset-email", email);
+};
 export class GoogleAuthProvider {}
 export const signInWithPopup = signInWithEmailAndPassword;
 export function writeBatch() {
