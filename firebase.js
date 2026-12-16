@@ -113,7 +113,7 @@ async function storeRequest(action, data, user, onPercent) {
     // Checkout adds its own linked order-history reminder in bag.js.
     const fail = (message) => {
       if (action === "proof") message += " Check your order status before retrying. Do not pay again.";
-      if (action === "manage") message += " Check the current order status before retrying.";
+      if (action === "manage" || action === "deleteOrder") message += " Check the current order status before retrying.";
       reject(Error(message));
     };
     if (onPercent)

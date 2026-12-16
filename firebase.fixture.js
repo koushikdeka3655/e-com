@@ -150,6 +150,13 @@ export async function receiptUrl(order) {
 export async function call(action, d) {
   if (sessionStorage.getItem("fail")) throw Error("Service unavailable.");
   if (action === "subscribe") return { ok: true };
+  if (action === "deleteOrder") {
+    if (docs.users.test.role !== "admin") throw Error("Administrator access required.");
+    const order = docs.orders[d.id];
+    if (!order || order.status !== d.status || order.paymentStatus !== d.paymentStatus) throw Error("Order changed.");
+    deleteDoc({ group: "orders", id: d.id });
+    return { ok: true };
+  }
   if (action === "manage") {
     if (docs.users.test.role !== "admin") throw Error("Administrator access required.");
     const order = docs.orders[d.id];

@@ -87,6 +87,8 @@ const submit = '<button class="btn" type="submit">Save changes</button>';
 const edit = (id, label = "Edit") => `<button class="under" data-edit-prod="${esc(id)}">${label}</button>`;
 const archive = (x) =>
   `<button class="under" data-archive="${esc(x.id)}">${x.archived ? "Restore" : "Archive"}</button>`;
+const deleteOrderButton = (id) =>
+  `<button type="button" class="under" data-delete-order="${esc(id)}">Delete</button>`;
 const fetchAll = async (group) =>
   rows(await getDocs(collection(db, group))).sort(
     (a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0),
@@ -170,7 +172,7 @@ function overview(orders, users) {
       orders
         .slice(0, 6)
         .map((o) => [
-          link("/admin/orders?q=" + encodeURIComponent(o.id), o.id, "under"),
+          `<div class="order-id-actions">${link("/admin/orders?q=" + encodeURIComponent(o.id), o.id, "under")}${deleteOrderButton(o.id)}</div>`,
           time(o.createdAt),
           money(o.totalAmount),
           esc(o.status),
@@ -697,6 +699,29 @@ function manage(o) {
   $("#open-payment").onclick = () => paymentDetails(o);
   bindManageForm(o, $("#shipment"));
 }
+function confirmOrderDeletion(order) {
+  const uid = s.user?.uid;
+  const restock = ["Pending", "Confirmed", "Processing"].includes(order.status);
+  modal(
+    "Delete order?",
+    `<form id="delete-order" class="stack">
+      <p>Order <strong>${esc(order.id)}</strong> · ${money(order.totalAmount)}</p>
+      <p>This removes the order from customer and admin views. A private audit copy and payment evidence are retained. No refund is issued.</p>
+      <p>${restock ? "Reserved stock will be returned to available inventory." : "Stock will not be changed. Restock shipped items only after a physical return."}</p>
+      <div class="delete-actions"><button type="button" class="btn outline" data-close autofocus>Cancel</button>
+      <button type="submit" class="btn">Delete order</button></div></form>`,
+  );
+  const form = $("#delete-order");
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    busy(form, async () => {
+      if (!uid || s.user?.uid !== uid || s.profile?.role !== "admin") throw Error("Administrator access required.");
+      await call("deleteOrder", { id: order.id, status: order.status, paymentStatus: order.paymentStatus });
+      if (form.isConnected) close();
+      toast("Order deleted. Payment records were retained.");
+    });
+  };
+}
 function records(page, data) {
   if (page === "payments") return paymentList(data);
   if (page === "products")
@@ -721,7 +746,8 @@ function records(page, data) {
     return table(
       ["Order", "Customer", "Total", "Status", "Actions"],
       data.map((o) => [
-        esc(o.id) + "<small>" + time(o.createdAt) + "</small>",
+        `<div class="order-id-actions"><span>${esc(o.id)}</span>
+          ${deleteOrderButton(o.id)}</div><small>${time(o.createdAt)}</small>`,
         esc(o.userEmail),
         money(o.totalAmount),
         esc(o.status) + "<small>" + esc(o.paymentMethod) + " · " + esc(paymentStatus(o)) + "</small>",
@@ -798,6 +824,11 @@ export async function admin(route) {
       watchOrders($("#overview"), (orders) => {
         $("#overview").innerHTML = overview(orders, users);
         $("#report").onclick = () => report(orders);
+        $("#overview").onclick = (event) => {
+          const id = event.target.closest("[data-delete-order]")?.dataset.deleteOrder;
+          const order = orders.find((item) => item.id === id);
+          if (order) confirmOrderDeletion(order);
+        };
       });
   } else if (page === "reset") {
     body = `<p>Reset the storefront catalog and homepage. Orders and customers will be kept.</p>
@@ -879,8 +910,9 @@ export async function admin(route) {
       $("#records").onclick = async (e) => {
         const b = e.target.closest("button");
         if (!b) return;
-        const x = data.find((r) => r.id === (b.dataset.editProd || b.dataset.archive || b.dataset.deleteProduct));
+        const x = data.find((r) => r.id === (b.dataset.editProd || b.dataset.archive || b.dataset.deleteProduct || b.dataset.deleteOrder));
         if (!x) return;
+        if (page === "orders" && b.dataset.deleteOrder) return confirmOrderDeletion(x);
         if (page === "products" && b.dataset.deleteProduct) {
           return confirmProductDeletion(x, () => {
             if (!b.isConnected) return;
