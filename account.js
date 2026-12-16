@@ -23,6 +23,8 @@ import {
   select,
   watchPage,
 } from "./ui.js";
+import { isStaff } from "./admin-permissions.js";
+import { sendEmailVerification, reload } from "./firebase.js";
 import {
   auth,
   db,
@@ -100,7 +102,10 @@ export function dashboard() {
       `<div class="account-layout"><aside class="stack">
     ${u.photo || s.user.photoURL ? `<img class="avatar" alt="Profile" src="${img(u.photo || s.user.photoURL)}">` : ""}
     <h2>${esc(u.name)}</h2><small>${esc(s.user.email)}</small>
-    ${u.role === "admin" ? link("/admin", "Admin Panel", "btn") : ""}
+    ${isStaff(u) && s.user.emailVerified === false ? `<p>Verify your email to access Studio.</p>
+      <button id="verify-email" class="btn">Send verification email</button>
+      <button id="check-verification" class="under">Check verification</button>` : isStaff(u) ? link("/admin", "Admin Panel", "btn") :
+      s.user.emailVerified === false ? `<button id="verify-email" class="under">Verify email</button><button id="check-verification" class="under">Check verification</button>` : ""}
     ${link("/orders", "Order history")}${link("/wishlist", "Wishlist")}${link("/track-order", "Track order")}${link("/support", "Customer care")}
     <button data-reset>Reset password</button><button data-logout>Sign out</button></aside>
     <div class="stack"><div id="recent-orders" aria-live="polite" hidden></div>
@@ -134,6 +139,18 @@ async function saveProfile(data) {
 export function bindDashboard() {
   const f = $("#profile-form");
   if (!f) return;
+  if ($("#verify-email")) $("#verify-email").onclick = async () => {
+    try { await sendEmailVerification(s.user); toast("Verification email sent. Check your inbox."); }
+    catch { toast("Could not send verification email. Please try again later."); }
+  };
+  if ($("#check-verification")) $("#check-verification").onclick = async () => {
+    try {
+      await reload(s.user);
+      if (!s.user.emailVerified) return toast("Your email is not verified yet.");
+      await s.user.getIdToken(true);
+      refresh();
+    } catch { toast("Could not check verification. Sign in again."); }
+  };
   watchOrders($("#recent-orders"), true);
   f.onsubmit = (e) => {
     e.preventDefault();

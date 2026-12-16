@@ -34,7 +34,9 @@ const groups = {
   trending: "Trending now",
   limited: "Limited editions",
   curated: "Selected for you",
+  newArrival: "New arrivals",
 };
+const inCollection = (p,k) => k === "newArrival" ? (p.newArrival ?? (Date.now() - (p.createdAt?.seconds || 0)*1000 < 30*86400000)) : !!p[k];
 const reviewsFor = (p) => s.reviews.filter((r) => r.productId === p.id && r.rating >= 1 && r.rating <= 5);
 const rating = (p) => {
   const list = reviewsFor(p);
@@ -79,6 +81,12 @@ export function card(p) {
     ${p.colors?.length ? swatches(p.colors) : ""}</div></article>`;
 }
 export const grid = (list, mode = "") => `<div class="grid ${mode}">${list.map(card).join("")}</div>`;
+export function collectionPage(c) {
+  if (!s.ready) return skeleton();
+  if (!c) return empty("Collection unavailable");
+  const products = (c.productIds || []).map(product).filter(Boolean);
+  return section(c.name, `<p>${esc(c.description || "")}</p>${products.length ? grid(products) : empty("No pieces available", "Explore our other collections.")}`, "VELORA / Collection");
+}
 export function shelf(title, list, more = "", count = 4) {
   if (!list.length) return "";
   return `<section class="wrap block reveal"><div class="between"><h2>${esc(title)}</h2>${more ? link(more, "View all →", "under") : ""}</div>${grid(list.slice(0, count))}</section>`;
@@ -98,8 +106,11 @@ let heroSlide = 0;
 function renderHero(animate = false) {
   const hero = $(".hero"), store = s.store;
   if (!hero) return;
-  const custom = store.heroImage && !/photo-1441986300917-64674bd600d8|^\/store.jpg$/.test(store.heroImage);
-  if (custom) heroSlide = 0;
+  const slides = Array.isArray(store.heroSlides) ? store.heroSlides : [];
+  if (slides.length && heroSlide >= slides.length) heroSlide = 0;
+  const slide = slides[heroSlide];
+  const custom = slide?.image || (store.heroImage && !/photo-1441986300917-64674bd600d8|^\/store.jpg$/.test(store.heroImage) ? store.heroImage : "");
+  if (custom && !slides.length) heroSlide = 0;
   const picture = $("picture", hero);
   const key = custom || String(heroSlide);
   if (picture.dataset.slide !== key) {
@@ -111,12 +122,18 @@ function renderHero(animate = false) {
     picture.dataset.slide = key;
   }
   const defaultTitle = !store.heroTitle || store.heroTitle === "Timeless Essentials, Thoughtfully Crafted.";
-  $("h1", hero).innerHTML = heroSlide ? "A Study in <em>Style.</em>" : defaultTitle ? "Elegance in Every <em>Detail.</em>" : esc(store.heroTitle);
-  $(".copy p", hero).textContent = heroSlide ? "Discover the latest pieces in the VELORA collection." :
+  $("h1", hero).innerHTML = slide?.title ? esc(slide.title) : heroSlide && !slides.length ? "A Study in <em>Style.</em>" : defaultTitle ? "Elegance in Every <em>Detail.</em>" : esc(store.heroTitle);
+  $(".copy p", hero).textContent = slide?.subtitle || (heroSlide && !slides.length ? "Discover the latest pieces in the VELORA collection." :
     !store.heroSubtitle || store.heroSubtitle.startsWith("Discover small-batch")
-      ? "Timeless pieces. Thoughtfully crafted. Effortlessly yours." : store.heroSubtitle;
+      ? "Timeless pieces. Thoughtfully crafted. Effortlessly yours." : store.heroSubtitle);
   $(".copy .eyebrow", hero).textContent = heroSlide ? "The VELORA campaign" : "The VELORA collection";
-  $(".hero-index", hero).hidden = Boolean(custom);
+  const index = $(".hero-index", hero);
+  const count = slides.length || 2;
+  if (index.dataset.count !== String(count)) {
+    index.innerHTML = Array.from({length:count},(_,i)=>`<button type="button" data-hero-slide="${i}" aria-label="${String(i+1).padStart(2,"0")} ${slides.length ? "Hero slide" : i ? "Campaign slide" : "Collection slide"}">${String(i+1).padStart(2,"0")}</button>`).join("<i></i>");
+    index.dataset.count = String(count);
+  }
+  index.hidden = slides.length ? count < 2 : Boolean(custom);
   $$("[data-hero-slide]", hero).forEach((b) => b.setAttribute("aria-pressed", Number(b.dataset.heroSlide) === heroSlide));
   if (animate && !matchMedia("(prefers-reduced-motion: reduce)").matches)
     $(".copy", hero).animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }], { duration: 450, easing: "ease-out" });
@@ -139,8 +156,8 @@ export function home() {
     list.forEach((p) => seen.add(p.id));
     return shelf(title, list, href);
   }
-  const group = (k, title) => collection(k, title || groups[k], s.products.filter((p) => p[k]), "/shop?edit=" + k);
-  const season = collection("new", "The New Season", newest(s.products.filter((p) => p.createdAt)), "/shop?sort=new");
+  const group = (k, title) => collection(k, title || groups[k], s.products.filter((p) => inCollection(p,k)), "/shop?edit=" + k);
+  const season = collection("new", "The New Season", newest(s.products.filter((p) => inCollection(p,"newArrival"))), "/shop?edit=newArrival&sort=new");
   const trends = group("trending", "Trending Now") + group("bestSeller", "Bestsellers");
   const campaign = enabled("banner") ? `<section class="campaign reveal">
     <img src="${img(store.bannerImage || "/campaign.webp")}" alt="" loading="lazy">
@@ -184,7 +201,7 @@ export function shop(slug) {
   const filters = `<label>Search<input type="search" id="shop-search" name="q" value="${esc(q.get("q"))}" placeholder="Search the collection"></label>
   <label>Category<select id="shop-category" name="category">${opts([["", "All categories"], ...s.categories.map((c) => [c.slug, c.name])], slug || q.get("category"))}</select></label>
   <label>Brand<select name="brand">${opts([["", "All brands"], ...[...new Set(s.products.map((p) => p.brand).filter(Boolean))].map((v) => [v, v])], q.get("brand"))}</select></label>
-  <label>Collection<select name="edit">${opts([["", "All collections"], ...Object.entries(groups).filter(([k]) => s.products.some((p) => p[k]))], edit)}</select></label>
+  <label>Collection<select name="edit">${opts([["", "All collections"], ...Object.entries(groups).filter(([k]) => s.products.some((p) => inCollection(p,k)))], edit)}</select></label>
   <label>Colour<select name="color">${opts([["", "All colours"], ...[...new Set(s.products.flatMap((p) => p.colors || []))].map((v) => [v, v])], q.get("color"))}</select></label>
   <label>Size<select name="size">${opts([["", "All sizes"], ...[...new Set(s.products.flatMap((p) => p.sizes || []))].map((v) => [v, v])], q.get("size"))}</select></label>
   <div class="range"><label>Maximum price<input type="number" id="shop-max-price" name="price" min="0" max="${max}" value="${esc(q.get("price") || max)}"></label>
@@ -231,7 +248,7 @@ export function bindShop() {
         (!d.brand || p.brand === d.brand) &&
         (!d.color || p.colors?.includes(d.color)) &&
         (!d.size || p.sizes?.includes(d.size)) &&
-        (!d.edit || p[d.edit]) &&
+        (!d.edit || inCollection(p,d.edit)) &&
         (!d.stock || p.stock > 0) &&
         (!d.rating || rating(p) >= Number(d.rating)) &&
         (d.price === "" || price(p) <= Number(d.price)) &&
@@ -390,7 +407,8 @@ export async function catalogClick(b, add) {
   const box = b.closest(".detail"),
     d = b.dataset;
   if ("heroSlide" in d) {
-    heroSlide = Number(d.heroSlide) === 1 ? 1 : 0;
+    const count = s.store.heroSlides?.length || 2;
+    heroSlide = Math.max(0,Math.min(count-1,Number(d.heroSlide) || 0));
     renderHero(true);
     return;
   }

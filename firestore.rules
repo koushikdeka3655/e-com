@@ -1,10 +1,14 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function owner(id) { return request.auth != null && request.auth.uid == id; }
-    function admin() {
-      return request.auth != null &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    function signedIn() { return request.auth != null; }
+    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function active() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && !profile().get('archived', false); }
+    function owner(id) { return signedIn() && request.auth.uid == id; }
+    function staff() { return active() && request.auth.token.get('email_verified', false) && profile().role in ['admin','super_admin']; }
+    function can(p) {
+      return staff() && (profile().role == 'super_admin' ||
+        !('permissions' in profile()) || (profile().permissions is list && p in profile().permissions));
     }
     function validProfile() {
       let u = request.resource.data;
@@ -13,39 +17,33 @@ service cloud.firestore {
         && u.get('photo','') is string && u.get('photo','').size() < 250000;
     }
     match /users/{uid} {
-      allow read: if owner(uid) || admin();
+      allow read: if owner(uid);
       allow create: if owner(uid) && request.resource.data.keys().hasOnly(['name','uid','email','role','addresses','createdAt'])
         && request.resource.data.uid == uid && request.resource.data.email == request.auth.token.email
         && request.resource.data.role == 'customer' && validProfile();
-      allow update: if (owner(uid) && request.resource.data.diff(resource.data).affectedKeys()
-        .hasOnly(['name','phone','photo','addresses','updatedAt']) && validProfile())
-        || (admin() && resource.data.role == 'customer' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['archived']));
+      allow update: if active() && owner(uid) && request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['name','phone','photo','addresses','updatedAt']) && validProfile();
     }
     match /carts/{uid} {
-      allow read: if owner(uid);
-      allow create, update: if owner(uid) && request.resource.data.items is list && request.resource.data.items.size() <= 60;
+      allow read: if active() && owner(uid);
+      allow create, update: if active() && owner(uid) && request.resource.data.items is list && request.resource.data.items.size() <= 60;
     }
     match /wishlists/{uid} {
-      allow read: if owner(uid);
-      allow create, update: if owner(uid) && request.resource.data.productIds is list && request.resource.data.productIds.size() <= 500;
+      allow read: if active() && owner(uid);
+      allow create, update: if active() && owner(uid) && request.resource.data.productIds is list && request.resource.data.productIds.size() <= 500;
     }
-    // Only the authenticated server endpoint may access screenshot bytes.
-    match /_receipts/{id} { allow read, write: if false; }
-    match /_deletedOrders/{id} { allow read, write: if false; }
     match /orders/{id} {
-      allow read: if admin() || owner(resource.data.userId);
-      allow update: if admin() && request.resource.data.archived is bool &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['archived']);
-      match /paymentReviews/{review} { allow read: if admin(); }
+      allow read: if (active() && owner(resource.data.userId)) || can('orders') || can('payments');
+      match /paymentReviews/{review} { allow read: if can('payments'); }
     }
-    match /products/{id} { allow read: if true; allow write: if admin(); }
-    match /categories/{id} { allow read: if true; allow write: if admin(); }
-    match /settings/store { allow read: if true; allow write: if admin(); }
-    match /reviews/{id} {
-      allow read: if admin() || resource.data.approved == true;
-      allow update: if admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approved']);
-    }
-    match /coupons/{id} { allow read,write: if admin(); }
-    match /subscribers/{id} { allow read: if admin(); }
+    match /products/{id} { allow read: if true; }
+    match /categories/{id} { allow read: if true; }
+    match /collections/{id} { allow read: if true; }
+    match /settings/store { allow read: if true; }
+    match /reviews/{id} { allow read: if can('reviews') || resource.data.approved == true; }
+    match /coupons/{id} { allow read: if can('coupons'); }
+    match /subscribers/{id} { allow read: if can('newsletter'); }
+    // All privileged writes and private collections are accessible only through the server SDK.
+    match /{document=**} { allow read, write: if false; }
   }
 }

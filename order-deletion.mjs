@@ -1,5 +1,6 @@
 import { HttpsError } from "./api-errors.mjs";
 import { check, validId } from "./commerce.js";
+import { requirePermission, audit as recordAudit } from "./admin-access.mjs";
 
 // Keep a private audit copy and payment evidence when removing an order from
 // customer and admin views. No refund is issued by this operation.
@@ -7,8 +8,7 @@ export async function deleteOrder(db, ref, data, uid, stamp, increment) {
   const orderRef = ref("orders", data.id);
   const auditRef = ref("_deletedOrders", data.id);
   return db.runTransaction(async (tx) => {
-    if ((await tx.get(ref("users", uid))).data()?.role !== "admin")
-      throw new HttpsError("permission-denied", "Administrator access required.");
+    requirePermission((await tx.get(ref("users", uid))).data(), "orders");
     const order = (await tx.get(orderRef)).data();
     const audit = (await tx.get(auditRef)).data();
     if (!order) {
@@ -36,6 +36,7 @@ export async function deleteOrder(db, ref, data, uid, stamp, increment) {
       if (product.exists) tx.update(product.ref, { stock: increment(counts.get(product.id)) });
     tx.create(auditRef, { order, deletedBy: uid, deletedAt: stamp(), restocked: restock });
     tx.delete(orderRef);
+    recordAudit(tx, db, stamp, uid, "order.delete", data.id);
     return { ok: true };
   });
 }

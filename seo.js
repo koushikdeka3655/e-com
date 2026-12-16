@@ -31,6 +31,7 @@ async function catalog(group) {
       "discountPercent",
       "stock",
       "categorySlug",
+      "productIds",
       "archived",
     ])
       query.append("mask.fieldPaths", k);
@@ -38,7 +39,7 @@ async function catalog(group) {
     if (!res.ok) throw Error("Catalog HTTP " + res.status);
     const page = await res.json();
     for (const row of page.documents || []) {
-      const item = Object.fromEntries(Object.entries(row.fields || {}).map(([k, v]) => [k, scalar(v)]));
+      const item = {id:row.name.split("/").pop(),...Object.fromEntries(Object.entries(row.fields || {}).map(([k, v]) => [k, scalar(v)]))};
       if (!item.archived && /^[\p{Letter}\d-][\p{Letter}\d_-]*$/u.test(item.slug)) result.push(item);
     }
     pageToken = page.nextPageToken;
@@ -46,11 +47,22 @@ async function catalog(group) {
   return result;
 }
 let products = [],
-  categories = [];
+  categories = [], collections = [], homeMeta = {};
 try {
   [products, categories] = await Promise.all([catalog("products"), catalog("categories")]);
 } catch (e) {
   console.warn("Catalog metadata unavailable. Building core pages only.", e.message);
+}
+if (process.env.SKIP_CATALOG !== "1") {
+  try { collections = await catalog("collections"); }
+  catch (e) { console.warn("Collection metadata unavailable.", e.message); }
+  try {
+    const response = await fetch(endpoint + "settings/store?mask.fieldPaths=seoTitle&mask.fieldPaths=seoDescription", {signal:AbortSignal.timeout(12000)});
+    if (response.ok) {
+      const settings = await response.json();
+      homeMeta = Object.fromEntries(Object.entries(settings.fields || {}).map(([k,v])=>[k,scalar(v)]));
+    }
+  } catch (e) { console.warn("Homepage metadata unavailable.", e.message); }
 }
 const urls = [];
 async function page(path, title, description, photo, item, links = "") {
@@ -110,8 +122,8 @@ const link = (k, p) => `<a href="/${k}/${encodeURIComponent(p.slug)}">${esc(p.na
 const links = products.map((p) => link("product", p)).join(" ");
 await page(
   "/",
-  "Elegance in Every Detail",
-  "Explore the VELORA collection. Discover new arrivals and thoughtful essentials for everyday living.",
+  homeMeta.seoTitle || "Elegance in Every Detail",
+  homeMeta.seoDescription || "Explore the VELORA collection. Discover new arrivals and thoughtful essentials for everyday living.",
   null,
   null,
   '<a href="/shop">Shop</a>',
@@ -125,6 +137,9 @@ await page(
   categories.map((c) => link("category", c)).join(" ") + links,
 );
 await page("/story", "Our story", "Discover the story behind the VELORA edit.");
+for (const c of collections)
+  await page("/collection/" + encodeURIComponent(c.slug),c.name,(c.description || "Explore " + c.name + " at VELORA.").slice(0,160),
+    c.image,null,products.filter(p=>c.productIds?.includes(p.id)).map(p=>link("product",p)).join(" "));
 for (const c of categories)
   await page(
     "/category/" + encodeURIComponent(c.slug),

@@ -1,7 +1,10 @@
 // Run against the demo Firebase emulators only. No production credentials.
 // Exercise Firebase Auth, Firestore and the same-origin store API across two sessions.
-import { readFile } from "node:fs/promises";
-import { createServer } from "vite";
+import { readFile, writeFile, mkdtemp, unlink, rmdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { preview } from "vite";
+import { execFileSync } from "node:child_process";
 import { chromium, expect } from "@playwright/test";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
@@ -11,41 +14,16 @@ process.env.FIRESTORE_EMULATOR_HOST = "127.0.0.1:8180";
 process.env.FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099";
 const app = initializeApp({ projectId: "demo-velora" });
 const db = getFirestore(app);
-const server = await createServer({
+execFileSync(process.execPath, ["journey-build.test.js"], {stdio:"inherit"});
+const server = await preview({
   configFile: false,
-  server: {
+  build: {outDir:"node_modules/.vite-journey-build"},
+  preview: {
     host: "127.0.0.1",
     port: 5198,
     strictPort: true,
     proxy: { "/api/store": "http://127.0.0.1:5199" },
   },
-  cacheDir: "node_modules/.vite-emulator",
-  plugins: [
-    {
-      name: "isolated-credentials",
-      enforce: "pre",
-      transform(source, file) {
-        if (!file.endsWith("/firebase.js")) return;
-        return source
-          .replace(
-            /const firebaseConfig = \{[^}]+\};/,
-            `const firebaseConfig = { projectId: "demo-velora", apiKey: "demo-only" };`,
-          )
-          .replace(
-            "const signInWithPopup =",
-            `import {connectAuthEmulator} from "firebase/auth";
-          connectAuthEmulator(auth, "http://127.0.0.1:9099", {disableWarnings:true});
-          const signInWithPopup =`,
-          )
-          .replace(
-            "const db = getFirestore(app);",
-            `import {connectFirestoreEmulator} from "firebase/firestore";
-          const db = getFirestore(app);
-          connectFirestoreEmulator(db, "127.0.0.1", 8180);`,
-          );
-      },
-    },
-  ],
 });
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH,
@@ -55,7 +33,7 @@ const pid = crypto.randomUUID();
 async function session(role, dest) {
   const email = crypto.randomUUID() + "@example.test";
   const password = crypto.randomUUID();
-  const { uid } = await getAuth(app).createUser({ email, password });
+  const { uid } = await getAuth(app).createUser({ email, password, emailVerified: role === "admin" });
   await db.doc("users/" + uid).set({ name: "Test User", role, email, uid, addresses: [] });
   if (role === "customer") await db.doc("carts/" + uid).set({ items: [{ productId: pid, qty: 1 }] });
   const page = await browser.newPage({ viewport: { width: role === "customer" ? 390 : 1280, height: 820 } });
@@ -74,12 +52,12 @@ async function session(role, dest) {
   await page.waitForURL("**" + dest);
   return page;
 }
+let tempDir;
 try {
   await db
     .doc("settings/store")
     .set({ storeName: "Test", upiId: "test@example", shippingCharge: 99, gstPercent: 18 });
   await db.doc("products/" + pid).set({ title: "Test", slug: pid, stock: 2, price: 800 });
-  await server.listen();
   const health = await fetch("http://127.0.0.1:5198/api/store");
   expect(health.status).toBe(200);
   expect((await health.json()).status).toBe("Store API connected");
@@ -125,11 +103,10 @@ try {
   // Exercise the 5 MiB mobile limit with a valid JPEG padded beyond the transport limit.
   const jpeg = await readFile("store.jpg");
   const large = Buffer.concat([jpeg, Buffer.alloc(5 * 1024 * 1024 - jpeg.length)]);
-  await shop.setInputFiles("#proof [name=receipt]", {
-    name: "mobile.jpg",
-    mimeType: "image/jpeg",
-    buffer: large,
-  });
+  tempDir = await mkdtemp(join(tmpdir(),"velora-journey-"));
+  const mobileFile = join(tempDir,"mobile.jpg");
+  await writeFile(mobileFile,large);
+  await shop.setInputFiles("#proof [name=receipt]", mobileFile, {timeout:60000});
   const request = shop.waitForRequest("http://127.0.0.1:5198/api/store");
   await shop.click("#proof button[type=submit]");
   const sent = (await request).postDataJSON().data;
@@ -166,7 +143,11 @@ try {
   await expect(state).toHaveText("Paid", { timeout: 15000 });
   console.log("PASS COD checkout, admin delivery and real-time customer collection confirmation");
 } finally {
+  if (tempDir) {
+    await unlink(join(tempDir,"mobile.jpg")).catch(()=>{});
+    await rmdir(tempDir).catch(()=>{});
+  }
   await browser.close();
-  await server.close();
+  await new Promise(resolve => server.httpServer.close(resolve));
   await db.terminate();
 }

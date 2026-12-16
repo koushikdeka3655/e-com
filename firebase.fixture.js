@@ -37,6 +37,7 @@ const docs = {
   },
   products: Object.fromEntries(products.map((p) => [p.id, p])),
   categories: { c: { slug: "everyday", name: "Everyday", image: "/store.jpg" } },
+  collections: {},
   carts: {},
   wishlists: {},
   reviews: {},
@@ -99,6 +100,8 @@ export const addDoc = (group, data) => setDoc({ group, id: crypto.randomUUID() }
 export const uploadCatalog = (data) => data;
 export const updateProfile = () => {};
 export const sendPasswordResetEmail = () => {};
+export const sendEmailVerification = async () => {};
+export const reload = async () => {};
 export class GoogleAuthProvider {}
 export const signInWithPopup = signInWithEmailAndPassword;
 export function writeBatch() {
@@ -150,6 +153,38 @@ export async function receiptUrl(order) {
 let fixtureGmail = "";
 export async function call(action, d) {
   if (sessionStorage.getItem("fail")) throw Error("Service unavailable.");
+  if (action.startsWith("admin")) {
+    if (!["admin","super_admin"].includes(docs.users.test.role)) throw Error("Administrator access required.");
+    if (action === "adminDashboard") {
+      const orders = Object.entries(docs.orders).map(([id,o])=>({...o,id}));
+      return { revenue:orders.filter(o=>["Paid","Payment Verified"].includes(o.paymentStatus)).reduce((n,o)=>n+o.totalAmount,0),
+        orders:orders.length,customers:1,products:Object.values(docs.products).filter(p=>!p.archived).length,
+        months:Array.from({length:6},(_,i)=>({label:String(i+1),total:0})),
+        lowStock:Object.entries(docs.products).filter(([,p])=>p.stock<=5&&!p.archived).map(([id,p])=>({...p,id})),recent:orders.slice(0,6) };
+    }
+    if (action === "adminExport") return Object.entries(docs.orders).map(([id,o])=>({...o,id}));
+    if (action === "adminCustomers") return Object.entries(docs.users).filter(([,u])=>u.role==="customer").map(([id,u])=>({...u,id}));
+    if (action === "adminCustomerHistory") return {profile:docs.users[d.id],orders:[]};
+    if (action === "adminCustomerAccess") { setDoc({group:"users",id:d.id},{archived:d.archived}); return {ok:true}; }
+    if (action === "adminListStaff") return [{...docs.users.test,id:"test"}];
+    if (action === "adminAudit") return [];
+    if (action === "adminManageStaff") return {ok:true};
+    if (action === "adminReset") {
+      for (const group of ["products","categories","collections"]) for (const id of Object.keys(docs[group]))
+        setDoc({group,id},{archived:true});
+      setDoc({group:"settings",id:"store"},{heroTitle:"",heroSubtitle:"",heroImage:"",bannerText:"",bannerImage:"",announcement:"",story:"",hiddenSections:[],heroSlides:[]});
+      return {ok:true};
+    }
+    if (action === "adminWrite") {
+      const {group,operation,data,expected} = d, id = operation === "create" ? crypto.randomUUID() : d.id;
+      const current = docs[group][id];
+      if (expected && Object.entries(expected).some(([k,v])=>current?.[k]!==v)) throw Error("Record changed. Reload before saving.");
+      if (operation === "delete") deleteDoc({group,id});
+      else setDoc({group,id},data);
+      return {ok:true,id};
+    }
+    throw Error("Unexpected administrator action.");
+  }
   if (action.startsWith("newsletter")) {
     if (docs.users.test.role !== "admin") throw Error("Administrator access required.");
     if (action === "newsletterStatus") return { sendingConfigured: Boolean(fixtureGmail), aiConfigured: false, sender: fixtureGmail };

@@ -39,6 +39,7 @@ export const s = {
   store: {},
   products: [],
   categories: [],
+  collections: [],
   reviews: [],
   cart: read("bag"),
   wishlist: read("wishlist"),

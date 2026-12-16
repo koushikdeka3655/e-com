@@ -4,6 +4,7 @@ import { address, check, serves, quote, stages, validId } from "./commerce.js";
 import { submitReceipt, readReceipt } from "./receipts.mjs";
 import { deleteOrder } from "./order-deletion.mjs";
 import { newsletterActions, newsletterAction } from "./newsletter.mjs";
+import { adminActions, adminAction, requirePermission, audit } from "./admin-access.mjs";
 
 // Parse only server-side configuration. Vercel and dotenv can preserve
 // escaped newlines differently when pasting a multi-line service key.
@@ -204,8 +205,11 @@ async function checkout(data, uid, token) {
 }
 async function orderAction(data, uid) {
   return db.runTransaction(async (tx) => {
-    if (data.action === "manage" && (await tx.get(ref("users", uid))).data()?.role !== "admin")
-      throw new HttpsError("permission-denied", "Administrator access required.");
+    if (data.action === "manage") {
+      const profile = (await tx.get(ref("users", uid))).data();
+      requirePermission(profile, data.decision || data.status === "Refunded" ? "payments" : "orders");
+      if (data.status === "Refunded") requirePermission(profile, "orders");
+    }
     const r = ref("orders", data.id),
       order = (await tx.get(r)).data();
     check(order, "Order unavailable.");
@@ -287,6 +291,22 @@ async function orderAction(data, uid) {
         });
       } else {
         check(["Pending", ...stages, "Cancelled", "Refunded"].includes(data.status), "Invalid order state.");
+        if (data.status === "Cancelled")
+          check(["Pending","Confirmed","Processing"].includes(order.status) &&
+            !["Verified","Payment Verified","Paid"].includes(order.paymentStatus),
+            "Paid or dispatched orders require a refund or return workflow.");
+        if (["Pending",...stages].includes(data.status))
+          check(["Pending",...stages].indexOf(data.status) >= ["Pending",...stages].indexOf(order.status),
+            "Order status cannot move backwards.");
+        if (data.status === "Refunded") {
+          check(["Verified","Payment Verified","Paid"].includes(order.paymentStatus) && data.refundConfirmed === true &&
+            typeof data.refundReason === "string" && data.refundReason.trim().length > 0 && data.refundReason.length <= 500,
+            "Confirm the external refund and provide a reason.");
+          update.refundReason = data.refundReason.trim();
+          update.refundedAt = stamp();
+          update.refundedBy = uid;
+          update.paymentStatus = "Refunded";
+        }
         check(
           order.paymentMethod !== "UPI" ||
             ["Verified", "Payment Verified"].includes(order.paymentStatus) ||
@@ -316,23 +336,35 @@ async function orderAction(data, uid) {
           if (row.exists) tx.update(row.ref, { stock: FieldValue.increment(counts.get(row.id)) });
       }
       tx.update(r, update);
+      audit(tx, db, stamp, uid, "order.manage", r.id);
     }
     return { ok: true };
   });
 }
 async function storeAction(d, token, ip) {
   const uid = token?.uid;
+  const privileged = adminActions.has(d.action) || ["manage","deleteOrder"].includes(d.action) ||
+    (newsletterActions.has(d.action) && d.action !== "unsubscribe");
+  if (privileged && !token?.email_verified)
+    throw new HttpsError("permission-denied", "Verify your administrator email before using Studio.");
+  if (uid && (await ref("users", uid).get()).data()?.archived)
+    throw new HttpsError("permission-denied", "Account access is disabled.");
+  if (adminActions.has(d.action))
+    return await adminAction(d, uid, { db, ref, stamp, auth });
   if (newsletterActions.has(d.action)) {
     if (d.action === "unsubscribe") await limit("unsubscribe:" + ip, 30);
     else {
-      if (!uid || (await ref("users", uid).get()).data()?.role !== "admin")
-        throw new HttpsError("permission-denied", "Administrator access required.");
+      const profile = uid && (await ref("users", uid).get()).data();
+      requirePermission(profile, "campaigns");
       await limit(uid + ":" + d.action,
         d.action === "newsletterStep" ? 120 : ["newsletterTest", "newsletterConnect", "newsletterDisconnect"].includes(d.action) ? 3 : 30);
     }
-    return await newsletterAction(d.action, d, {
+    const result = await newsletterAction(d.action, d, {
       db, ref, stamp, secret: configuration()?.privateKey || "demo-velora-newsletter-test",
     });
+    if (uid && ["newsletterConnect","newsletterDisconnect","newsletterSave","newsletterStart","newsletterStep"].includes(d.action))
+      await db.runTransaction(async tx => audit(tx, db, stamp, uid, d.action, "newsletter"));
+    return result;
   }
   check(
     ["quote", "place", "proof", "receipt", "review", "manage", "subscribe", "deleteOrder"].includes(d.action),
@@ -434,7 +466,7 @@ export default async function handler(req, res) {
       const bearer = /^Bearer ([^\s]+)$/.exec(req.headers.authorization || "");
       if (!bearer) throw new HttpsError("unauthenticated", "Sign in to continue.");
       try {
-        token = await auth.verifyIdToken(bearer[1]);
+        token = await auth.verifyIdToken(bearer[1], true);
       } catch {
         throw new HttpsError("unauthenticated", "Please sign in again.");
       }

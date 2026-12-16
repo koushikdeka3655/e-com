@@ -1,5 +1,89 @@
 # VELORA · Firebase Spark
 
+## Secure Super Admin Studio
+
+Studio is available at `/admin`. Verified Firebase email accounts with an active
+`admin` or `super_admin` profile can enter. Super administrators manage staff
+permissions and review the audit log. Other administrators see only their assigned
+sections. Existing `admin` profiles without a permissions array retain operational
+access until a super administrator assigns permissions.
+
+Studio includes sales metrics, recent orders, low-stock alerts, CSV export,
+products and images, variants, categories, curated collections, coupons, order
+and payment workflows, customer history and access, reviews, newsletters,
+homepage slides, announcements, SEO and store settings. The existing theme
+toggle also controls dark mode in Studio. Refunds are recorded after the operator
+issues them through the payment provider. This project does not transfer refund
+funds automatically.
+
+### Deployment and first super administrator
+
+1. Back up Firestore and review the updated `firestore.rules`. Publish them in
+   [Firebase Rules](https://console.firebase.google.com/project/e-com-198fb/firestore/rules)
+   or run `firebase deploy --only firestore:rules --project e-com-198fb`.
+   If optional catalog Storage is enabled, deploy `storage.rules` as well.
+   The new rules disable direct privileged browser writes. Deploy the matching
+   application and rules together during a maintenance window.
+2. In Google Cloud IAM, give the server service account **Cloud Datastore User**
+   and Firebase Authentication permissions to get, create, update and revoke users.
+   Use a narrowly scoped custom role where available or Firebase Authentication
+   Admin. The old Datastore-only role is insufficient for staff management and
+   token revocation checks.
+3. In Vercel **Settings → Environment Variables**, add
+   `FIREBASE_SERVICE_ACCOUNT` as a sensitive server variable containing the
+   complete service-account JSON. Set `SITE_URL` to the production HTTPS origin.
+   Keep secrets out of Git, chat and `VITE_*` variables. Revoke any key previously
+   shown in a screenshot or committed to a repository.
+4. Push the source files and configuration to the connected GitHub branch.
+   Vercel uses `vercel.json` to build the API and Vite output in `dist`.
+   Redeploy after changing environment variables. Do not upload `node_modules`,
+   `dist`, local environment files or service-account JSON.
+5. Create or sign in to the intended owner account. On **My account**, send and
+   complete email verification. In Firebase Authentication, confirm the account
+   email and copy its UID. Keep the owner account secure.
+6. On a trusted computer with Node 24 and the private service-account environment
+   configured outside the repository, run the following command with the actual
+   verified email and UID. The script checks the project, UID and verified email
+   and records the grant in the audit log.
+
+   ```powershell
+   node --env-file=C:\secure\velora.env bootstrap-super-admin.mjs --email=owner@example.com --confirm-uid=FIREBASE_UID --confirm-project=e-com-198fb
+   ```
+
+   The secure environment file must contain `FIREBASE_SERVICE_ACCOUNT` with the
+   JSON value. Restrict file access and remove the temporary file securely after
+   use. Never run the bootstrap script in a build. The script only grants the
+   super role to the explicitly confirmed account.
+7. Sign out and back in, then open `/admin`. Under **Admin accounts**, add an
+   administrator by email and select permissions. New accounts can set their
+   password through **Forgot password** and must verify their email. Check
+   **Audit log**, a product update, and the storefront before accepting orders.
+
+### Verification
+
+Use Node 24 and run `npm ci`, `npm test`, `npm run test:firebase` and
+`npm run build`. Firebase integration tests require Firebase CLI 15 and Java 21.
+Browser tests require Chrome or the Chromium executable specified by
+`CHROMIUM_PATH`. The emulator uses the disposable `demo-velora` project.
+
+### GitHub and Vercel upload
+
+From the repository root, review the changes and commit the source files.
+The ignore rules exclude generated folders and common secret files.
+
+```powershell
+git status --short
+git add -A
+git diff --cached --stat
+git commit -m "Add secure VELORA Super Admin Studio"
+git push origin HEAD
+```
+
+Review the staged file list for credentials before committing. Merge the branch
+into the production branch connected to Vercel, then check the deployment logs.
+Publish the matching Firestore rules and configure the server environment as
+described above. The new dashboard requires both to work.
+
 ## VELORA Letters · Offer campaigns
 
 Admin mein **VELORA Letters → Write and send offer emails** kholen. Offer ki exact details likhkar draft banayein, edit aur preview karein. Test email configured Gmail par bhej sakte hain. Send confirm karne par subscribed readers ko individual emails jaate hain. Page band hone par campaign ko saved list se resume kar sakte hain. Uncertain delivery par Gmail Sent check karein. Email dobara automatically nahi bheja jaata.
@@ -9,8 +93,7 @@ Gmail connect karne ke liye pehle apna Gmail account banayein ya use karein. `ve
 Vercel project ki **Settings → Environment Variables** mein Production ke liye sensitive variables set karein aur redeploy karein.
 
 - `GMAIL_USER` aur `GMAIL_APP_PASSWORD` optional environment-based fallback hain. Admin connection ko preference milti hai.
-- `OPENAI_API_KEY` mein OpenAI API key for AI drafts. Key absent ho to editable template use hota hai.
-- Optional `OPENAI_MODEL` default `gpt-4.1-mini`
+- `GEMINI_API_KEY` mein Gemini API key for AI drafts. Key absent ho to editable template use hota hai.
 
 Secrets ko source code, public variables ya chat mein paste na karein. Gmail ki sending limits lagu hoti hain. Har email mein unsubscribe link hota hai. AI ko subscriber addresses nahi bheje jaate.
 
@@ -22,19 +105,19 @@ Checkout uses your existing Firebase Authentication and Cloud Firestore project 
 
 - [Firestore Rules](https://console.firebase.google.com/project/e-com-198fb/firestore/rules) kholein. Purane rules ki copy save karein. Agar isi Firebase project mein doosre apps chal rahe hain, unke zaroori rules ko bhi preserve karein.
 - ZIP ki `firestore.rules` file ka text Rules editor mein paste karke **Publish** karein. Payment status aur private screenshots ke liye direct browser writes band rehne chahiye. Koi purana global `allow read, write: if true` rule mat rakhein.
-- [Authentication settings](https://console.firebase.google.com/project/e-com-198fb/authentication/settings) mein store ka domain authorized hona chahiye. Staff ke liye existing trusted `users/{uid}` document mein `role` ki value `admin` honi chahiye. Customers ko admin role na dein.
+- [Authentication settings](https://console.firebase.google.com/project/e-com-198fb/authentication/settings) mein store ka domain authorized hona chahiye. Pehla super administrator upar diye gaye secure bootstrap se banayein.
 
 ### 2. Server secret set karein
 
 1. Project owner account se [Service Accounts](https://console.cloud.google.com/iam-admin/serviceaccounts?project=e-com-198fb) kholein. Mobile mein zaroorat pade to Chrome ka Desktop site option use karein.
-2. **Create service account** chun kar naam `velora-checkout` rakhein. **Grant access** mein sirf **Cloud Datastore User** (`roles/datastore.user`) role dein. Ye role database documents padh aur badal sakta hai. Owner ya Editor role ki zaroorat nahi hai.
+2. **Create service account** chun kar naam `velora-checkout` rakhein. **Cloud Datastore User** aur upar batayi gayi Firebase Authentication permissions dein. Owner ya Editor role ki zaroorat nahi hai.
 3. Naye service account par **Keys → Add key → Create new key → JSON** select karein. Agar organization key banane se rokti hai to apne project administrator se baat karein.
 4. [Vercel dashboard](https://vercel.com/dashboard) mein **e-com → Settings → Environment Variables** kholein. Production environment ke liye **Sensitive** variable banayein. Naam exactly `FIREBASE_SERVICE_ACCOUNT` rakhein. Value mein downloaded JSON ka **poora text** paste karein, pehle `{` se aakhri `}` tak. Double quotes aur backslashes waise hi rehne dein. Save karein.
 5. **Private JSON ko GitHub, chat, online converter, VITE_ variable ya project folder mein kabhi na rakhein.** Offline text viewer use karein. Clipboard clear karein, key ko securely store karein aur extra copies hata dein. Agar kabhi public ho jaye to Google Cloud mein key revoke karein aur replace karein.
 
 ### 3. Updated site deploy karein
 
-- **Existing repo** `koushikdeka3655/e-com` ke liye Spark update ZIP extract karein. GitHub par root mein **Add file → Upload files** se extracted files upload karein. ZIP file, phone ka folder ya private key select na karein. Purani images aur baaki files delete na karein. Update package commit `ebada7c` ke upar lagta hai. Naye repo ke liye full ZIP use karein.
+- **Existing repo** `koushikdeka3655/e-com` ke liye updated source files aur configuration root mein commit karein. Private keys, `node_modules` aur `dist` upload na karein. Existing assets ko rakhein.
 - Commit se pehle sab required files upload ho jaane dein. Agar GitHub mobile par ek file fail ho to us file ko dobara select karein. Alag batches ke liye ek nayi branch par upload karke saare changes ek saath merge karein.
 - Vercel par connected production branch deploy hone dein. Agar secret deploy ke baad set kiya hai to **Deployments → Latest → Redeploy** karein. `vercel.json` API aur website dono build karta hai. Sirf `dist` upload karne se server nahi chalega.
 - [API check](https://e-com-tau-beige.vercel.app/api/store) kholein. **Store API connected** ka matlab hai server Firestore ki store settings padh sakta hai. Ye payment ya database write test nahi hai. Agar homepage ya 404 mile to deployment aur root `vercel.json` check karein. Credential error par JSON aur environment verify karke redeploy karein. Firestore access error par project, IAM role aur `settings/store` document check karein.

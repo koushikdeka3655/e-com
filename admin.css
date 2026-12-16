@@ -187,3 +187,36 @@
     text-align: left;
   }
 }
+/* Studio uses the storefront's light and dark design tokens. */
+.studio .admin > .stack { min-width: 0; }
+.studio .admin-sidebar { gap: 4px; }
+.studio-nav-toggle { display: none; }
+.studio-nav-links { display: contents; }
+.studio .admin-nav-link { border-radius: 6px; min-height: 44px; display: flex; align-items: center; }
+.studio .metrics .panel-box { border: 1px solid var(--line); border-radius: 8px; }
+.studio .metrics strong { overflow-wrap: anywhere; }
+.studio .chart { padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.studio .chart > div { grid-template-columns: minmax(55px,75px) minmax(0,1fr) auto; }
+.studio .admin fieldset { min-width: 0; border: 1px solid var(--line); padding: 16px; border-radius: 8px; }
+.studio .admin details { border-bottom: 1px solid var(--line); padding: 10px 0; }
+.studio .admin summary { cursor: pointer; min-height: 36px; }
+.studio .admin .table-wrap { border-radius: 8px; }
+.studio .admin td { overflow-wrap: anywhere; }
+.studio .admin .under { min-height: 44px; }
+@media (max-width: 900px) {
+  .studio .admin-sidebar { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); overflow: visible; gap: 4px; padding-bottom: 12px; }
+  .studio .studio-nav-toggle { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+  .studio .admin-sidebar:not([data-open]) .admin-nav-link:not(.active) { display: none; }
+  .studio .admin-sidebar[data-open] .studio-nav-toggle { grid-column: 1 / -1; }
+}
+@media (max-width: 760px) {
+  .studio .admin-nav-link { padding: 8px 10px; font-size: 12px; }
+  .studio .admin .table-wrap:has(table:not(.product-table)) { border: 0; background: transparent; overflow: visible; }
+  .studio .admin table:not(.product-table),
+  .studio .admin table:not(.product-table) tbody { display: block; }
+  .studio .admin table:not(.product-table) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .studio .admin table:not(.product-table) tr { display: grid; gap: 8px; padding: 14px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+  .studio .admin table:not(.product-table) td { display: block; padding: 0; border: 0; }
+  .studio .admin table:not(.product-table) td::before { content: attr(data-label) " · "; color: var(--muted); font-size: 12px; }
+  .studio .admin .chart > div { gap: 8px; font-size: 12px; }
+}

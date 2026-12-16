@@ -4,6 +4,7 @@ import { getFirestore, connectFirestoreEmulator, doc, setDoc, updateDoc, getDoc,
 import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword } from "firebase/auth";
 import { initializeApp as initAdmin } from "firebase-admin/app";
 import { getFirestore as adminDb } from "firebase-admin/firestore";
+import { getAuth as adminAuth } from "firebase-admin/auth";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 
@@ -48,6 +49,10 @@ async function customer() {
   return {
     uid,
     client,
+    verify: async () => {
+      await adminAuth().updateUser(uid, {emailVerified:true});
+      await user.getIdToken(true);
+    },
     invoke: (data) => invoke(data, user),
   };
 }
@@ -144,6 +149,15 @@ try {
   assert.ok(saved.bytes.length <= 850 * 1024);
   assert.equal(saved.bytes.toString("base64"), receipt.split(",")[1]);
   await db.doc("users/" + b.uid).update({ role: "admin" });
+  await assert.rejects(b.invoke({action:"adminDashboard"}), {code:"PERMISSION_DENIED"});
+  await b.verify();
+  await assert.rejects(a.invoke({action:"adminDashboard"}), {code:"PERMISSION_DENIED"});
+  await db.doc("users/" + b.uid).update({permissions:["dashboard"]});
+  assert.ok((await b.invoke({action:"adminDashboard"})).orders >= 1);
+  await assert.rejects(b.invoke({action:"adminWrite",group:"products",operation:"update",id:pid,data:{archived:true}}), {code:"PERMISSION_DENIED"});
+  await assert.rejects(b.invoke({action:"adminListStaff"}), {code:"PERMISSION_DENIED"});
+  await assert.rejects(updateDoc(doc(b.client,"products",pid),{stock:100}), {code:"permission-denied"});
+  await db.doc("users/" + b.uid).update({permissions:["dashboard","payments","orders","products"]});
   assert.equal((await b.invoke(read)).image, receipt);
   for (const { client } of [a, b]) {
     const privateRef = doc(client, "_receipts", order.id);
@@ -231,7 +245,10 @@ try {
   const history = (await getDoc(owned)).data();
   const currentReceipt = { ...read, proofId: newProof.proofId };
   const paidProof = await a.invoke(currentReceipt);
-  await removeProduct(b.client);
+  await assert.rejects(removeProduct(b.client), {code:"permission-denied"});
+  await b.invoke({action:"adminWrite",group:"products",operation:"delete",id:pid,confirm:true});
+  assert.ok((await db.collection("_adminAudit").get()).size > 0);
+  await assert.rejects(getDoc(doc(b.client,"_adminAudit","private")), {code:"permission-denied"});
   assert.equal((await db.doc("products/" + pid).get()).exists, false);
   assert.deepEqual((await getDoc(owned)).data(), history);
   assert.equal((await getDoc(codDoc)).data().paymentStatus, "Paid");
@@ -240,6 +257,36 @@ try {
   await assert.rejects(shopper.invoke(stale), /Check product and quantity/);
   assert.equal((await db.doc("orders/" + stale.id).get()).exists, false);
   console.log("PASS admin-only product deletion, preserved payments and stale-cart rejection");
+  await db.doc("users/" + b.uid).update({role:"super_admin"});
+  const categorySlug = "test-" + crypto.randomUUID();
+  const category = await b.invoke({action:"adminWrite",group:"categories",operation:"create",
+    data:{name:"Test category",slug:categorySlug,image:""}});
+  const product = await b.invoke({action:"adminWrite",group:"products",operation:"create",
+    data:{title:"Test product",slug:"test-" + crypto.randomUUID(),categorySlug,price:100,stock:4,images:[]}});
+  await assert.rejects(b.invoke({action:"adminWrite",group:"products",operation:"update",id:product.id,
+    data:{stock:3},expected:{stock:5}}), /Record changed/);
+  await b.invoke({action:"adminWrite",group:"products",operation:"update",id:product.id,data:{stock:3},expected:{stock:4}});
+  const collection = await b.invoke({action:"adminWrite",group:"collections",operation:"create",
+    data:{name:"Test collection",slug:"collection-" + crypto.randomUUID(),productIds:[product.id],image:"",description:""}});
+  assert.ok((await db.doc("collections/"+collection.id).get()).exists);
+  await assert.rejects(b.invoke({action:"adminWrite",group:"categories",operation:"update",id:category.id,data:{archived:true}}), /Move products/);
+  await b.invoke({action:"adminWrite",group:"settings",operation:"update",id:"store",section:"content",data:{seoTitle:"Test SEO"}});
+  const newEmail = crypto.randomUUID() + "@example.test";
+  await b.invoke({action:"adminManageStaff",email:newEmail,permissions:["products"],confirm:true});
+  const newUid = (await adminAuth().getUserByEmail(newEmail)).uid;
+  assert.deepEqual((await db.doc("users/"+newUid).get()).data().permissions,["products"]);
+  assert.ok((await b.invoke({action:"adminListStaff"})).some(u=>u.id===newUid));
+  await assert.rejects(b.invoke({action:"adminManageStaff",id:b.uid,permissions:[],confirm:true}), /own role/);
+  await b.invoke({action:"adminManageStaff",id:newUid,permissions:["orders"],confirm:true});
+  await b.invoke({action:"adminManageStaff",id:newUid,permissions:[],remove:true,confirm:true});
+  assert.equal((await db.doc("users/"+newUid).get()).data().role,"customer");
+  await assert.rejects(b.invoke({action:"adminWrite",group:"settings",operation:"update",id:"store",section:"content",data:{upiId:"evil@example"}}));
+  await b.invoke({action:"adminCustomerAccess",id:a.uid,archived:true,confirm:true});
+  assert.equal((await adminAuth().getUser(a.uid)).disabled,true);
+  await b.invoke({action:"adminCustomerAccess",id:a.uid,archived:false,confirm:true});
+  assert.equal((await adminAuth().getUser(a.uid)).disabled,false);
+  assert.ok((await b.invoke({action:"adminAudit"})).some(e=>e.action==="admin.permissions"));
+  console.log("PASS super admin grants, scoped permissions, customer access and audit");
 } finally {
   await Promise.all(apps.map(deleteApp));
   await db.terminate();

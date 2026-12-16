@@ -1,6 +1,7 @@
 import { HttpsError } from "./api-errors.mjs";
 import { randomUUID, createHash } from "node:crypto";
 import { check } from "./commerce.js";
+import { can } from "./admin-permissions.js";
 
 // The browser compresses larger screenshots before base64 transport.
 const maxBytes = 3 * 1024 * 1024;
@@ -112,7 +113,7 @@ export async function submitReceipt(db, ref, data, uid, stamp) {
 
 export async function readReceipt(ref, data, uid) {
   const order = (await ref("orders", data.id).get()).data();
-  if (!order || (order.userId !== uid && (await ref("users", uid).get()).data()?.role !== "admin"))
+  if (!order || (order.userId !== uid && !can((await ref("users", uid).get()).data(), "payments")))
     throw new HttpsError("permission-denied", "Receipt unavailable.");
   check(order.proofId && order.proofId === data.proofId, "Receipt changed. Reload the order.");
   const receipt = (await ref("_receipts", data.id).get()).data();

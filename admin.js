@@ -3,6 +3,7 @@ import {
   $,
   $$,
   esc,
+  icon,
   img,
   pic,
   link,
@@ -23,20 +24,15 @@ import {
 } from "./ui.js";
 import {
   db,
-  doc,
   collection,
   getDocs,
-  setDoc,
-  addDoc,
-  updateDoc,
-  serverTimestamp,
-  writeBatch,
   call,
   onSnapshot,
   receiptUrl,
   uploadCatalog,
-  runTransaction,
 } from "./firebase.js";
+import { can, isStaff } from "./admin-permissions.js";
+import { dashboardView, staffView, bindStaff, auditView, customerDetails, customerAccess } from "./studio-extra.js";
 import { fields, stages } from "./commerce.js";
 import { campaignPage, bindCampaigns } from "./newsletter-admin.js";
 import "./admin.css";
@@ -45,6 +41,7 @@ const pages = {
   overview: "Overview",
   products: "Products",
   categories: "Categories",
+  collections: "Collections",
   orders: "Orders",
   payments: "Payment Verification",
   customers: "Customers",
@@ -55,7 +52,15 @@ const pages = {
   content: "Homepage",
   settings: "Store settings",
   reset: "Reset website",
+  admins: "Admin accounts",
+  audit: "Audit log",
 };
+const pagePermission = { overview:"dashboard", products:"products", categories:"categories", collections:"collections", orders:"orders",
+  payments:"payments", customers:"customers", newsletter:"newsletter", campaigns:"campaigns", coupons:"coupons",
+  reviews:"reviews", content:"content", settings:"settings", reset:"content" };
+const allowedPage = page => ["admins","audit"].includes(page) ? s.profile?.role === "super_admin" && isStaff(s.profile)
+  : can(s.profile,pagePermission[page]) && (page !== "reset" || (can(s.profile,"products") && can(s.profile,"categories") && can(s.profile,"collections")));
+const write = (group, operation, id, data, extra = {}) => call("adminWrite", {group,operation,id,data,...extra});
 const statuses = ["Pending", ...stages, "Cancelled", "Refunded"];
 const tags = {
   featured: "Featured",
@@ -63,6 +68,7 @@ const tags = {
   trending: "Trending",
   limited: "Limited edition",
   curated: "Recommended",
+  newArrival: "New arrival",
 };
 const escList = (a) => (a || []).join(", ");
 const list = (t) => [
@@ -96,7 +102,7 @@ const fetchAll = async (group) =>
     (a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0),
   );
 const table = (heads, data, cls = "") =>
-  `<div class="table-wrap"><table class="${cls}"><thead><tr>${heads.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>${data.map((r) => `<tr>${r.map((x) => `<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>${!data.length ? "<p>No records in this view.</p>" : ""}</div>`;
+  `<div class="table-wrap"><table class="${cls}"><thead><tr>${heads.map((x) => `<th scope="col">${esc(x)}</th>`).join("")}</tr></thead><tbody>${data.map((r) => `<tr>${r.map((x,i) => `<td data-label="${esc(heads[i])}">${x}</td>`).join("")}</tr>`).join("")}</tbody></table>${!data.length ? "<p>No records in this view.</p>" : ""}</div>`;
 const isClosed = (o) => ["Cancelled", "Refunded"].includes(o.status);
 const actual = (o) => !isClosed(o) && ["Verified", "Payment Verified", "Paid"].includes(o.paymentStatus);
 const needsReview = (o) =>
@@ -126,61 +132,6 @@ const submitted = (o) =>
         timeStyle: "short",
       }) + " IST"
     : "—";
-const sum = (orders) => orders.reduce((a, o) => a + Number(o.totalAmount || 0), 0);
-function overview(orders, users) {
-  const paid = orders.filter(actual),
-    sold = new Map();
-  paid.forEach((o) =>
-    o.items?.forEach((i) => {
-      const line = sold.get(i.productId) || { title: i.title, count: 0 };
-      line.count += i.qty;
-      sold.set(i.productId, line);
-    }),
-  );
-  const stats = [
-    ["Revenue", money(sum(paid))],
-    ["Orders", orders.length],
-    ["Customers", users.filter((u) => u.role === "customer").length],
-    ["Products", s.products.length],
-  ];
-  const months = Array.from({ length: 6 }, (_, i) => {
-    const now = new Date(),
-      month = new Date(now.getFullYear(), now.getMonth() + i - 5, 1);
-    const total = sum(
-      paid.filter((o) => {
-        const d = new Date(o.createdAt?.seconds * 1000);
-        return d.getFullYear() === month.getFullYear() && d.getMonth() === month.getMonth();
-      }),
-    );
-    return [month.toLocaleDateString("en-IN", { month: "short", year: "2-digit" }), total];
-  });
-  return `<div class="metrics">${stats.map(([t, n]) => `<div class="panel-box"><small>${t}</small><strong>${n}</strong></div>`).join("")}</div>
-    <div class="between"><h2>Sales performance</h2><button id="report" class="btn outline">Export CSV</button></div>
-    <small>Revenue includes verified payments and collected COD payments, excluding cancellations and refunds.</small>
-    <div class="chart">${months.map(([m, total]) => `<div>${m}<progress aria-label="${m}" max="${Math.max(1, ...months.map((x) => x[1]))}" value="${total}"></progress>${money(total)}</div>`).join("")}</div>
-    <div class="flexgrid"><div><h2>Low stock · 5 or fewer</h2>${table(
-      ["Product", "Units"],
-      s.products.filter((p) => p.stock <= 5).map((p) => [esc(p.title), Number(p.stock)]),
-    )}</div>
-    <div><h2>Best sellers</h2>${table(
-      ["Product", "Sold"],
-      [...sold.values()]
-        .sort((a, b) => b.count - a.count)
-        .slice(0, 6)
-        .map((i) => [esc(i.title), i.count]),
-    )}</div></div>
-    <h2>Recent orders</h2>${table(
-      ["Order ID", "Date", "Total", "Status"],
-      orders
-        .slice(0, 6)
-        .map((o) => [
-          `<div class="order-id-actions">${link("/admin/orders?q=" + encodeURIComponent(o.id), o.id, "under")}${deleteOrderButton(o.id)}</div>`,
-          time(o.createdAt),
-          money(o.totalAmount),
-          esc(o.status),
-        ]),
-    )}`;
-}
 function report(orders) {
   const cell = (v) =>
     '"' +
@@ -213,7 +164,7 @@ function settings(content) {
   const inputs = (keys) => keys.map(([k, t]) => input(k, t, st[k])).join("");
   const text = (keys) => keys.map(([k, t]) => area(k, t, st[k])).join("");
   const sections = {
-    ...tags,
+    ...Object.fromEntries(Object.entries(tags).filter(([k])=>k !== "newArrival")),
     new: "New arrivals",
     categories: "Categories",
     story: "Our story",
@@ -231,6 +182,17 @@ function settings(content) {
       ["bannerImage", "Seasonal image URL"],
       ["announcement", "Announcement (blank for shipping policy)"],
     ])}
+    <h2>Hero slides</h2><p>Leave slides blank to use the default hero.</p>
+    ${Array.from({length:Math.max(3,Math.min(8,st.heroSlides?.length || 0))},(_,i)=>{
+      const slide = st.heroSlides?.[i] || {};
+      return `<details><summary>Slide ${i+1}</summary><div class="stack">
+        ${input("slideTitle"+i,"Headline",slide.title,"maxlength=150")}
+        ${input("slideSubtitle"+i,"Supporting text",slide.subtitle,"maxlength=300")}
+        ${input("slideImage"+i,"HTTPS image URL",slide.image,"","url")}</div></details>`;
+    }).join("")}
+    <h2>Search metadata</h2>
+    ${input("seoTitle","Homepage SEO title",st.seoTitle,"maxlength=150")}
+    ${area("seoDescription","Homepage SEO description",st.seoDescription)}
     ${area("story", "Brand story", st.story)}<h2>Visible sections</h2><div class="fields">${Object.entries(
       sections,
     )
@@ -261,6 +223,12 @@ function bindSettings(content) {
     e.preventDefault();
     busy(f, async (d) => {
       if (content) {
+        d.heroSlides = [];
+        for (let i=0;i<8;i++) {
+          const slide = {title:d["slideTitle"+i] || "",subtitle:d["slideSubtitle"+i] || "",image:d["slideImage"+i] || ""};
+          if (slide.title || slide.subtitle || slide.image) d.heroSlides.push(slide);
+          for (const k of ["slideTitle","slideSubtitle","slideImage"]) delete d[k+i];
+        }
         d.hiddenSections = $$('input[type="checkbox"]', f)
           .filter((x) => !x.checked)
           .map((x) => x.name.slice(8));
@@ -277,7 +245,7 @@ function bindSettings(content) {
         for (const k of ["shippingCharge", "freeShippingThreshold", "gstPercent", "expressCharge"])
           d[k] = d[k] === "" ? null : Number(d[k]);
       }
-      await setDoc(doc(db, "settings", "store"), d, { merge: true });
+      await write("settings", "update", "store", d, {section: content ? "content" : "settings"});
       toast("Settings saved.");
     });
   };
@@ -285,16 +253,6 @@ function bindSettings(content) {
 
 // Reset only the storefront catalog and homepage. Order, customer, payment and
 // delivery records remain untouched. Archived listings can be restored in Studio.
-const homepageDefaults = {
-  heroTitle: "",
-  heroSubtitle: "",
-  heroImage: "",
-  bannerText: "",
-  bannerImage: "",
-  announcement: "",
-  story: "",
-  hiddenSections: [],
-};
 function resetWebsite() {
   const uid = s.user?.uid;
   modal(
@@ -309,26 +267,14 @@ function resetWebsite() {
   form.onsubmit = (event) => {
     event.preventDefault();
     busy(form, async () => {
-      const authorized = () => uid && s.user?.uid === uid && s.profile?.role === "admin";
+      const authorized = () => uid && s.user?.uid === uid && allowedPage("reset");
       if (!authorized()) throw Error("Administrator access required.");
       const cancel = $("[data-close]", form), dismiss = $(".dialog-head [data-close]", dialog);
       cancel.disabled = true;
       if (dismiss) dismiss.disabled = true;
       dialog.oncancel = (e) => e.preventDefault();
       try {
-        const groups = ["products", "categories"];
-        const snapshots = await Promise.all(groups.map((group) => getDocs(collection(db, group))));
-        const listings = snapshots.flatMap((snap, i) =>
-          snap.docs.filter((row) => !row.data().archived).map((row) => doc(db, groups[i], row.id)),
-        );
-        for (let i = 0; i < listings.length; i += 400) {
-          if (!authorized()) throw Error("Administrator access required.");
-          const batch = writeBatch(db);
-          listings.slice(i, i + 400).forEach((ref) => batch.update(ref, { archived: true }));
-          await batch.commit();
-        }
-        if (!authorized()) throw Error("Administrator access required.");
-        await setDoc(doc(db, "settings", "store"), homepageDefaults, { merge: true });
+        await call("adminReset", {confirm:true});
       } catch (error) {
         throw Error("Reset could not finish. Some listings may already be archived. Check the catalog and retry.");
       } finally {
@@ -377,7 +323,7 @@ async function checkImageLink(value) {
 }
 function editor(type, x = {}) {
   const isProduct = type === "products",
-    isCat = type === "categories";
+    isCat = type === "categories", isCollection = type === "collections";
   const old = x.images || (x.image ? [x.image] : []);
   const media = `<div class="row">${old.map((u, i) => `<label class="inline"><img width="70" src="${img(u)}" alt="Image ${i + 1}">${check("keep" + i, "Keep", true)}</label>`).join("")}</div>
     ${area("urls", "Add direct HTTPS image URLs, one per line", "")}${input("files", "Upload images", "", 'multiple accept="image/*"', "file")}`;
@@ -400,8 +346,13 @@ function editor(type, x = {}) {
     ${area("care", "Material & care", x.care)}${area("sizeGuide", "Size guide", x.sizeGuide)}
     ${input("videoUrl", "Product video HTTPS URL (optional)", x.videoUrl, "", "url")}
     <div class="fields">${Object.entries(tags)
-      .map(([k, t]) => check(k, t, x[k]))
+      .map(([k, t]) => check(k, t, k === "newArrival" ? (x[k] ?? (!x.id || Date.now() - (x.createdAt?.seconds || 0)*1000 < 30*86400000)) : x[k]))
       .join("")}</div>${media}`
+        : isCollection
+          ? `${input("name","Collection name",x.name,"required maxlength=150")}
+          ${area("description","Description",x.description)}
+          ${input("image","Cover image URL",x.image)}
+          <fieldset><legend>Products</legend><div class="fields">${s.products.map(p=>check("item-"+p.id,p.title,x.productIds?.includes(p.id))).join("")}</div></fieldset>`
         : isCat
           ? input("name", "Name", x.name, "required") + media
           : input("code", "Code", x.code, "required maxlength=40") +
@@ -416,7 +367,10 @@ function editor(type, x = {}) {
     e.preventDefault();
     busy(form, async (d) => {
       let data = {};
-      if (isCat || isProduct) {
+      if (isCollection) {
+        data = {name:d.name.trim(),slug:x.slug || slug(d.name)+"-"+crypto.randomUUID().slice(0,6),
+          description:d.description,image:d.image.trim(),productIds:s.products.filter(p=>d["item-"+p.id]).map(p=>p.id)};
+      } else if (isCat || isProduct) {
         const urls = d.urls
           .split("\n")
           .map((v) => v.trim())
@@ -462,17 +416,8 @@ function editor(type, x = {}) {
         if ((await fetchAll(type)).some((c) => c.id !== x.id && c.code === data.code))
           throw Error("This coupon exists.");
       }
-      data.updatedAt = serverTimestamp();
-      if (x.id && isProduct) {
-        const ref = doc(db, type, x.id);
-        await runTransaction(db, async (tx) => {
-          const snapshot = await tx.get(ref);
-          if (!snapshot.exists() || snapshot.data().stock !== x.stock)
-            throw Error("Stock changed. Reopen the product before saving.");
-          tx.update(ref, data);
-        });
-      } else if (x.id) await updateDoc(doc(db, type, x.id), data);
-      else await addDoc(collection(db, type), { ...data, createdAt: serverTimestamp() });
+      await write(type, x.id ? "update" : "create", x.id, data,
+        x.id && isProduct ? {expected:{stock:x.stock}} : {});
       close();
       refresh();
       toast("Saved.");
@@ -499,8 +444,7 @@ function confirmProductDeletion(p, onDone) {
   form.onsubmit = (event) => {
     event.preventDefault();
     busy(form, async () => {
-      if (!uid || s.user?.uid !== uid || s.profile?.role !== "admin") throw Error("Administrator access required.");
-      const ref = doc(db, "products", p.id);
+      if (!uid || s.user?.uid !== uid || !can(s.profile,"products")) throw Error("Administrator access required.");
       const submit = $('button[type="submit"]', form);
       const dismiss = $$("#overlay [data-close]");
       dismiss.forEach((button) => (button.disabled = true));
@@ -508,20 +452,16 @@ function confirmProductDeletion(p, onDone) {
       let result;
       try {
         // Never remove a listing that changed while the confirmation was open.
-        result = await runTransaction(db, async (tx) => {
-          const snapshot = await tx.get(ref);
-          if (!snapshot.exists()) return "missing";
-          const current = snapshot.data();
-          if (
-            ["title", "price", "stock", "archived", "slug"].some((k) => current[k] !== p[k]) ||
-            current.updatedAt?.seconds !== p.updatedAt?.seconds ||
-            current.updatedAt?.nanoseconds !== p.updatedAt?.nanoseconds
-          )
-            return "changed";
-          tx.delete(ref);
-          return "deleted";
-        });
+        const expected = Object.fromEntries(["title","price","stock","archived","slug"]
+          .filter(k => p[k] !== undefined).map(k => [k,p[k]]));
+        await write("products","delete",p.id,undefined,{confirm:true,expected});
+        result = "deleted";
       } catch (error) {
+        if (/record changed/i.test(error.message)) {
+          if (form.isConnected) close();
+          toast("This product changed. Review it before deleting.");
+          return;
+        }
         throw Error(
           error.code === "permission-denied"
             ? "Only administrators can delete products. Check your access."
@@ -531,7 +471,7 @@ function confirmProductDeletion(p, onDone) {
         dismiss.forEach((button) => (button.disabled = false));
         submit.textContent = "Delete product";
       }
-      if (s.user?.uid !== uid || s.profile?.role !== "admin") return;
+      if (s.user?.uid !== uid || !can(s.profile,"products")) return;
       if (form.isConnected) close();
       if (result === "changed") {
         return toast("This product changed. Review it before deleting.");
@@ -630,11 +570,17 @@ function bindManageForm(o, form, decision) {
         !confirm("Confirm closure? Refunds must be handled with the payment provider.")
       )
         return;
-      const payload = !decision
+      let payload = !decision
         ? data
         : decision === "Collected"
           ? { decision }
           : { decision, proofId: o.proofId || "", reason: data.reason?.trim() || "" };
+      if (!decision && data.status === "Refunded") {
+        const reason = prompt("Enter the refund reason after issuing the refund with your payment provider.");
+        if (!reason?.trim()) return;
+        if (!confirm("Confirm the external refund has been issued.")) return;
+        payload = {...payload,refundConfirmed:true,refundReason:reason.trim()};
+      }
       const submit = $("button[type=submit]", form);
       const original = submit.textContent;
       submit.textContent = "Saving…";
@@ -686,13 +632,13 @@ function paymentDetails(o) {
       <dl>${details.map(([key, value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value || "—")}</dd></div>`).join("")}</dl>
       ${o.paymentMethod === "UPI" && !hasImage ? "<small>No screenshot submitted.</small>" : ""}
       ${decisionForm(o)}
-      <button class="under" id="open-order">Manage order</button>
+      ${can(s.profile,"orders") ? '<button class="under" id="open-order">Manage order</button>' : ""}
     </div>
   </div>`,
     hasImage ? "wide" : "",
   );
   if (hasImage) previewReceipt(o, $("#admin-receipt"));
-  $("#open-order").onclick = () => manage(o);
+  if ($("#open-order")) $("#open-order").onclick = () => manage(o);
   if ($("#reject")) {
     $("#reject").onclick = () => {
       $("#decision").hidden = true;
@@ -711,12 +657,17 @@ function paymentDetails(o) {
 }
 
 function manage(o) {
-  const statusOptions =
+  const possible =
     o.paymentMethod === "UPI" && !actual(o)
       ? ["Pending", "Cancelled"]
       : o.status === "Delivered"
         ? ["Delivered", "Refunded"]
         : statuses;
+  const progression = ["Pending",...stages];
+  const statusOptions = possible.filter(status => status === o.status ||
+    (status === "Refunded" && actual(o) && can(s.profile,"payments")) ||
+    (status === "Cancelled" && !actual(o) && ["Pending","Confirmed","Processing"].includes(o.status)) ||
+    (progression.includes(status) && progression.indexOf(status) >= progression.indexOf(o.status)));
   modal(
     "Manage order",
     `<div class="stack" data-managing="${esc(o.id)}"><strong>Order ${esc(o.id)}</strong>
@@ -724,7 +675,7 @@ function manage(o) {
     <p>Billing · ${esc(typeof o.billingAddress === "string" ? o.billingAddress : fields.map((k) => o.billingAddress?.[k]).join(", "))}</p>
     ${(o.items || []).map((x) => `<div>${esc(x.title)} · ${esc(x.variant)} × ${Number(x.qty)}</div>`).join("")}
     <div><strong>${money(o.totalAmount)} · ${esc(o.shippingMethod)} · ${esc(o.paymentMethod)} · ${esc(paymentStatus(o))}</strong>
-    <br><button class="under" id="open-payment">${needsReview(o) ? "Review payment" : canCollect(o) ? "Record COD collection" : "View payment"}</button></div>
+    ${can(s.profile,"payments") ? `<br><button class="under" id="open-payment">${needsReview(o) ? "Review payment" : canCollect(o) ? "Record COD collection" : "View payment"}</button>` : ""}</div>
     ${
       isClosed(o)
         ? ""
@@ -734,7 +685,7 @@ function manage(o) {
     }
     </div>`,
   );
-  $("#open-payment").onclick = () => paymentDetails(o);
+  if ($("#open-payment")) $("#open-payment").onclick = () => paymentDetails(o);
   bindManageForm(o, $("#shipment"));
 }
 function confirmOrderDeletion(order) {
@@ -753,7 +704,7 @@ function confirmOrderDeletion(order) {
   form.onsubmit = (event) => {
     event.preventDefault();
     busy(form, async () => {
-      if (!uid || s.user?.uid !== uid || s.profile?.role !== "admin") throw Error("Administrator access required.");
+      if (!uid || s.user?.uid !== uid || !can(s.profile,"orders")) throw Error("Administrator access required.");
       await call("deleteOrder", { id: order.id, status: order.status, paymentStatus: order.paymentStatus });
       if (form.isConnected) close();
       toast("Order deleted. Payment records were retained.");
@@ -780,6 +731,8 @@ function records(page, data) {
       ["Category", "Actions"],
       data.map((x) => [pic(x) + esc(x.name), edit(x.id) + " " + archive(x)]),
     );
+  if (page === "collections")
+    return table(["Collection","Products","Actions"],data.map(x=>[esc(x.name),Number(x.productIds?.length || 0),edit(x.id)+" "+archive(x)]));
   if (page === "orders")
     return table(
       ["Order", "Customer", "Total", "Status", "Actions"],
@@ -795,7 +748,8 @@ function records(page, data) {
   if (page === "customers")
     return table(
       ["Name", "Email", "Role", "Actions"],
-      data.map((x) => [esc(x.name), esc(x.email), esc(x.role), x.role === "customer" ? archive(x) : ""]),
+      data.map((x) => [esc(x.name), esc(x.email), esc(x.role),
+        `<button class="under" data-customer="${esc(x.id)}">History</button> ${archive(x)}`]),
     );
   if (page === "coupons")
     return table(
@@ -880,27 +834,45 @@ function watchNewsletter() {
   }));
 }
 export async function admin(route) {
-  if (s.profile?.role !== "admin") throw Error("Access restricted.");
-  const page = route.split("/")[2] || "overview";
+  if (!isStaff(s.profile)) throw Error("Access restricted.");
+  const page = route.split("/")[2] || Object.keys(pages).find(allowedPage) || "overview";
   if (!Object.hasOwn(pages, page)) return { html: empty("Page unavailable") };
+  if (!allowedPage(page)) return studioShell(page, '<p role="alert">Your account does not have permission to view this page.</p>');
   const group = page === "customers" ? "users" : page === "payments" ? "orders" : page,
     form = ["settings", "content"].includes(page);
   let body,
     data = [],
     bind;
   if (page === "overview") {
-    const users = await fetchAll("users");
-    body = '<div id="overview" class="stack"></div>';
-    bind = () =>
-      watchOrders($("#overview"), (orders) => {
-        $("#overview").innerHTML = overview(orders, users);
-        $("#report").onclick = () => report(orders);
-        $("#overview").onclick = (event) => {
-          const id = event.target.closest("[data-delete-order]")?.dataset.deleteOrder;
-          const order = orders.find((item) => item.id === id);
-          if (order) confirmOrderDeletion(order);
-        };
-      });
+    let dashboard = await call("adminDashboard");
+    body = `<div id="overview" class="stack">${dashboardView(dashboard)}</div>`;
+    bind = () => {
+      const target = $("#overview");
+      target.onclick = async event => {
+        const id = event.target.closest("[data-delete-order]")?.dataset.deleteOrder;
+        const order = dashboard.recent.find(o=>o.id===id);
+        if (order) confirmOrderDeletion(order);
+        if (event.target.closest("#export-sales")) {
+          try { report(await call("adminExport")); } catch(e) { toast(e.message); }
+        }
+      };
+      if (can(s.profile,"orders") || can(s.profile,"payments")) {
+        let request = 0;
+        watchPage(onSnapshot(collection(db,"orders"), async () => {
+          const n = ++request;
+          try {
+            const next = await call("adminDashboard");
+            if (target.isConnected && n === request) { dashboard = next; target.innerHTML = dashboardView(next); }
+          } catch { if (target.isConnected) toast("Dashboard updates are temporarily unavailable."); }
+        }, () => {}));
+      }
+    };
+  } else if (page === "admins") {
+    const staff = await call("adminListStaff");
+    body = staffView(staff);
+    bind = () => bindStaff(staff);
+  } else if (page === "audit") {
+    body = auditView(await call("adminAudit"));
   } else if (page === "campaigns") {
     body = campaignPage();
     bind = bindCampaigns;
@@ -919,8 +891,9 @@ export async function admin(route) {
     body = settings(page === "content");
     bind = () => bindSettings(page === "content");
   } else {
-    if (group !== "orders") data = s["all" + group] || (await fetchAll(group));
-    const create = ["products", "categories", "coupons"].includes(page),
+    if (page === "customers") data = await call("adminCustomers");
+    else if (group !== "orders") data = s["all" + group] || (await fetchAll(group));
+    const create = ["products", "categories", "collections", "coupons"].includes(page),
       archiveable = !["reviews", "coupons"].includes(page);
     const filter =
       page === "orders"
@@ -933,7 +906,7 @@ export async function admin(route) {
     body = `<div class="row">${input("search", "Find", new URLSearchParams(location.search).get("q"), 'id="find"')}
       ${filter.length ? select("filter", "Filter", ["All", ...filter], "All", 'id="filter"') : ""}
       ${archiveable ? check("archive", "Archived", false) : ""}${create ? '<button class="btn" id="create">Add new</button>' : ""}
-      ${["orders", "customers"].includes(page) ? '<button class="under" id="bulk">Archive filtered</button>' : ""}</div><div id="records"></div>`;
+      ${page === "orders" ? '<button class="under" id="bulk">Archive filtered</button>' : ""}</div><div id="records"></div>`;
     bind = () => {
       let filtered = [];
       function draw() {
@@ -981,18 +954,17 @@ export async function admin(route) {
           const target = filtered.filter((x) => !x.archived && x.role !== "admin");
           if (!target.length) return toast("No active records selected.");
           if (!confirm("Archive " + target.length + " records? You can restore these later.")) return;
-          for (let i = 0; i < target.length; i += 400) {
-            const batch = writeBatch(db);
-            target.slice(i, i + 400).forEach((x) => batch.update(doc(db, group, x.id), { archived: true }));
-            await batch.commit();
-          }
+          try { for (const x of target) await write(group,"update",x.id,{archived:true}); }
+          catch(e) { toast(e.message); }
           refresh();
         };
       $("#records").onclick = async (e) => {
         const b = e.target.closest("button");
         if (!b) return;
-        const x = data.find((r) => r.id === (b.dataset.editProd || b.dataset.archive || b.dataset.deleteProduct || b.dataset.deleteOrder));
+        const x = data.find((r) => r.id === (b.dataset.editProd || b.dataset.archive || b.dataset.deleteProduct || b.dataset.deleteOrder || b.dataset.customer));
         if (!x) return;
+        if (page === "customers" && b.dataset.customer) return customerDetails(x.id);
+        if (page === "customers" && b.dataset.archive) return customerAccess(x);
         if (page === "orders" && b.dataset.deleteOrder) return confirmOrderDeletion(x);
         if (page === "products" && b.dataset.deleteProduct) {
           return confirmProductDeletion(x, () => {
@@ -1004,13 +976,15 @@ export async function admin(route) {
         if (b.dataset.archive) {
           if (page === "categories" && !x.archived && s.products.some((p) => p.categorySlug === x.slug))
             return toast("Move products to another category first.");
-          await updateDoc(doc(db, group, x.id), { archived: !x.archived });
+          try { await write(group,"update",x.id,{archived:!x.archived}); }
+          catch(e) { return toast(e.message); }
           refresh();
         } else if (create) editor(group, x);
         else if (page === "payments") paymentDetails(x);
         else if (page === "orders") manage(x);
         else if (page === "reviews") {
-          await updateDoc(doc(db, group, x.id), { approved: !x.approved });
+          try { await write(group,"update",x.id,{approved:!x.approved}); }
+          catch(e) { return toast(e.message); }
           refresh();
         }
       };
@@ -1030,10 +1004,16 @@ export async function admin(route) {
       else draw();
     };
   }
+  return studioShell(page,body,bind);
+}
+function studioShell(page,body,bind) {
   return {
-    html: `<section class="wrap block admin"><nav class="admin-sidebar" aria-label="Management">${Object.entries(
+    html: `<section class="wrap block admin"><nav class="admin-sidebar" aria-label="Management">
+      <button type="button" class="studio-nav-toggle" aria-expanded="false" aria-controls="studio-links">${icon("menu")} Studio menu</button>
+      <div class="studio-nav-links" id="studio-links">${Object.entries(
       pages,
     )
+      .filter(([k]) => allowedPage(k))
       .map(([k, t]) =>
         link(
           k === "overview" ? "/admin" : "/admin/" + k,
@@ -1041,8 +1021,20 @@ export async function admin(route) {
           "admin-nav-link " + (k === page ? "active" : ""),
         ),
       )
-      .join("")}</nav>
+      .join("")}</div></nav>
     <div class="stack"><span class="kicker">Velora / Studio</span><h1>${pages[page]}</h1>${body}</div></section>`,
-    bind,
+    bind: () => {
+      const toggle = $(".studio-nav-toggle"), nav = $(".admin-sidebar");
+      toggle.onclick = () => {
+        const open = nav.toggleAttribute("data-open");
+        toggle.setAttribute("aria-expanded",String(open));
+      };
+      nav.onkeydown = e => {
+        if (e.key === "Escape" && nav.hasAttribute("data-open")) {
+          nav.removeAttribute("data-open"); toggle.setAttribute("aria-expanded","false"); toggle.focus();
+        }
+      };
+      bind?.();
+    },
   };
 }

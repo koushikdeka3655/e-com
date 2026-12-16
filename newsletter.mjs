@@ -159,7 +159,7 @@ export async function newsletterAction(action, d, { db, ref, stamp, secret, send
   if (["newsletterStatus", "newsletterTest", "newsletterStart", "newsletterStep"].includes(action))
     config = await readSender(ref, secret);
   if (action === "newsletterStatus")
-    return { sender: config?.user || "", sendingConfigured: Boolean(config), aiConfigured: Boolean(process.env.OPENAI_API_KEY) };
+    return { sender: config?.user || "", sendingConfigured: Boolean(config), aiConfigured: Boolean(process.env.GEMINI_API_KEY) };
   if (action === "newsletterDraft") return draftOffer(offerInput(d.title, d.details));
   if (action === "newsletterList") {
     const snap = await db.collection("_newsletters").orderBy("createdAt", "desc").limit(20).get();

@@ -13,6 +13,7 @@ import {
   onSnapshot,
   call,
 } from "./firebase.js";
+import { isStaff } from "./admin-permissions.js";
 import {
   s,
   $,
@@ -44,6 +45,7 @@ import {
 import {
   heart,
   grid,
+  collectionPage,
   home,
   shop,
   story,
@@ -105,7 +107,8 @@ function counts() {
     );
   });
 }
-const categoryLinks = () => s.categories.map((c) => link(path("category", c.slug), c.name)).join("");
+const categoryLinks = () => s.categories.map((c) => link(path("category", c.slug), c.name)).join("") +
+  s.collections.map(c=>link(path("collection",c.slug),c.name)).join("");
 const support = () =>
   [
     s.store.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.store.email)
@@ -204,6 +207,7 @@ function meta(route, item, category) {
   const title =
     item?.title ||
     category?.name ||
+    (route === "/" && s.store.seoTitle) ||
     titles[route] ||
     info[route.slice(1)]?.[0] ||
     (route.startsWith("/admin")
@@ -212,7 +216,7 @@ function meta(route, item, category) {
         ? "Order details"
         : "Page unavailable");
   const description = String(
-    item?.description ||
+    item?.description || (route === "/" && s.store.seoDescription) ||
       "Explore the VELORA collection. Discover new arrivals and thoughtful essentials for everyday living.",
   ).slice(0, 160);
   const url = location.origin + route;
@@ -297,7 +301,8 @@ async function render() {
     slug = decodeURIComponent(route.split("/")[2] || "");
   } catch {}
   const item = route.startsWith("/product/") ? s.products.find((p) => (p.slug || p.id) === slug) : null;
-  const category = route.startsWith("/category/") ? s.categories.find((c) => c.slug === slug) : null;
+  const category = route.startsWith("/category/") ? s.categories.find((c) => c.slug === slug) :
+    route.startsWith("/collection/") ? s.collections.find(c=>c.slug === slug) : null;
   meta(route, item, category);
   counts();
   document.body.classList.toggle("studio", route.startsWith("/admin"));
@@ -317,6 +322,8 @@ async function render() {
     else if (route === "/shop" || route.startsWith("/category/")) {
       html = shop(slug);
       bind = bindShop;
+    } else if (route.startsWith("/collection/")) {
+      html = collectionPage(category);
     } else if (route.startsWith("/product/")) {
       html = detail(item);
       bind = bindPin;
@@ -378,8 +385,10 @@ async function render() {
         bind = a.bindAuth;
       } else if (!s.profile) {
         html = `<section class="empty"><h2>Could not verify access</h2><p>We couldn't load your account. Check your connection and try again.</p><button class="btn" data-reload>Try again</button><button class="under" data-switch-user>Switch account</button></section>`;
-      } else if (s.profile.role !== "admin") {
+      } else if (!isStaff(s.profile)) {
         html = `<section class="empty"><h2>Access restricted</h2><p>${esc(s.user.email)} does not have administrator access.</p><button class="btn" data-switch-user>Switch account</button>${link("/account", "My account", "under")}</section>`;
+      } else if (s.user.emailVerified === false) {
+        html = `<section class="empty"><h2>Verify your email</h2><p>Verify your administrator email to access Studio.</p>${link("/account","Open account","btn")}</section>`;
       } else {
         currentAdmin = await import("./admin.js");
         ({ html, bind } = await currentAdmin.admin(route));
@@ -542,10 +551,20 @@ onAuthStateChanged(auth, async (user) => {
       };
       if (!profile.exists()) await setDoc(ref, data);
       if (token !== generation) return;
+      if (data.archived) {
+        await signOut(auth);
+        toast("This account has been disabled. Contact store support.");
+        return;
+      }
       s.profile = data;
       // A cart read failure must not discard the verified account role.
       const updateRole = (profile) => {
-        if (token !== generation || profile?.role === s.profile?.role) return;
+        if (token !== generation || JSON.stringify([profile?.role,profile?.permissions,profile?.archived]) ===
+          JSON.stringify([s.profile?.role,s.profile?.permissions,s.profile?.archived])) return;
+        if (profile?.archived) {
+          signOut(auth).then(() => toast("This account has been disabled. Contact store support."));
+          return;
+        }
         s.profile = profile || null;
         if (location.pathname.startsWith("/admin")) close();
         if (s.authReady && (location.pathname.startsWith("/admin") || location.pathname === "/account"))
@@ -626,7 +645,7 @@ function updateCatalog(wasReady) {
       r === "/wishlist" ||
       r === "/cart" ||
       r === "/shop" ||
-      /^\/(category|product)\//.test(r)
+      /^\/(category|collection|product)\//.test(r)
     ) {
       const choice = $$("main [data-variant][aria-pressed=true]").map((b) => [b.name, b.dataset.variant]);
       const qty = $("#pd-qty")?.value;
@@ -649,7 +668,7 @@ function updateCatalog(wasReady) {
   });
 }
 if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
-for (const key of ["products", "categories", "reviews", "store"]) {
+for (const key of ["products", "categories", "collections", "reviews", "store"]) {
   const source =
     key === "store"
       ? doc(db, "settings", "store")
@@ -672,7 +691,7 @@ for (const key of ["products", "categories", "reviews", "store"]) {
       if (s.ready) updateCatalog(wasReady);
     },
     () => {
-      if (key === "reviews") return;
+      if (key === "reviews" || key === "collections") return;
       menus();
       s.error = true;
       render();

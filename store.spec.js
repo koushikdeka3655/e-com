@@ -1,6 +1,11 @@
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "@playwright/test";
 
+async function openStudioMenu(page) {
+  const toggle = page.locator(".studio-nav-toggle");
+  if (await toggle.isVisible() && await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+}
+
 async function start(page, width, role = "") {
   await page.setViewportSize({ width, height: 820 });
   await page.addInitScript((value) => {
@@ -85,7 +90,7 @@ async function updateOrder(page, id, fields) {
   });
 }
 
-for (const width of [320, 390, 768, 1024, 1440, 3840]) {
+for (const width of [320, 375, 390, 480, 768, 1024, 1440, 3840]) {
   test("store and checkout fit at " + width + "px", async ({ page }) => {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -485,6 +490,7 @@ for (const width of [320, 1280]) {
     await page.evaluate(() => window.dispatchEvent(new CustomEvent("navigate", { detail: "/admin" })));
     await expect(page.locator(".metrics strong").first()).toHaveText("₹0");
     const payments = page.getByRole("link", { name: "Payment Verification" });
+    await openStudioMenu(page);
     await payments.click();
     const open = page.locator('[data-edit-prod="' + id + '"]');
     await expect(open).toBeVisible();
@@ -529,6 +535,7 @@ for (const width of [320, 1280]) {
     await dialog.getByRole("button", { name: "Approve Payment" }).click();
     await expect(dialog).toBeHidden();
     await expect(page.locator("#records")).toContainText("Payment Verified");
+    await openStudioMenu(page);
     await page.locator(".admin-sidebar a[href='/admin']").click();
     await expect(page.locator(".metrics strong").first()).toHaveText("₹949");
   });
@@ -547,8 +554,10 @@ test("COD revenue requires explicit collection after delivery", async ({ page })
   await page.locator("#shipment [name=status]").selectOption("Delivered");
   await page.locator("#shipment button[type=submit]").click();
   await expect(page.locator("dialog")).toBeHidden();
+  await openStudioMenu(page);
   await page.locator(".admin-sidebar a[href='/admin']").click();
   await expect(page.locator(".metrics strong").first()).toHaveText("₹0");
+  await openStudioMenu(page);
   await page.locator(".admin-sidebar a[href='/admin/orders']").click();
   await manage.click();
   await page.locator("#open-payment").click();
@@ -556,6 +565,7 @@ test("COD revenue requires explicit collection after delivery", async ({ page })
   await page.getByRole("button", { name: "Mark as collected" }).click();
   await expect(page.locator("dialog")).toBeHidden();
   await expect(page.locator("#records")).toContainText("Paid");
+  await openStudioMenu(page);
   await page.locator(".admin-sidebar a[href='/admin']").click();
   await expect(page.locator(".metrics strong").first()).toHaveText("₹949");
 });
@@ -593,13 +603,16 @@ test("admin can reset the storefront while keeping store settings and restoring 
   await page.locator("#reset-website-open").click();
   await page.getByRole("dialog").getByRole("button", { name: "Reset website" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
+  await openStudioMenu(page);
   await page.locator('.admin-sidebar a[href="/admin/products"]').click();
   await expect(page.locator("#records")).toContainText("No records");
   await page.locator('[name="archive"]').check();
   await expect(page.locator("#records")).toContainText("Natural linen shirt");
+  await openStudioMenu(page);
   await page.locator('.admin-sidebar a[href="/admin/categories"]').click();
   await page.locator('[name="archive"]').check();
   await expect(page.locator("#records")).toContainText("Everyday");
+  await openStudioMenu(page);
   await page.locator('.admin-sidebar a[href="/admin/settings"]').click();
   await expect(page.locator('[name="upiId"]')).toHaveValue("test@example");
 });
@@ -677,6 +690,7 @@ test("admin can view and search VELORA Letters subscribers", async ({ page }) =>
     window.updateFixture({ group: "subscribers", id: "one" }, { email: "reader@example.com", createdAt: { seconds: 1700000000 } });
     window.updateFixture({ group: "subscribers", id: "two" }, { email: "other@example.com", createdAt: { seconds: 1700000001 } });
   });
+  await openStudioMenu(page);
   await page.locator('.admin-sidebar a[href="/admin/newsletter"]').click();
   await expect(page.locator("#letter-records")).toContainText("reader@example.com");
   await page.locator("#letter-search").fill("other@");
@@ -716,4 +730,29 @@ test("admin can connect and disconnect Gmail without exposing its password", asy
   await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
   await expect(page.locator("#campaign-config")).toContainText("Gmail not connected");
   await expect(page.locator("#send-letter")).toBeDisabled();
+});
+
+test("super admin can open access management and audit on mobile", async ({page}) => {
+  page.on("dialog",dialog=>dialog.accept());
+  await start(page,320,"super_admin");
+  await page.goto("/admin/admins");
+  await expect(page.getByRole("heading",{name:"Admin accounts"})).toBeVisible();
+  await page.getByRole("button",{name:"Add administrator"}).click();
+  await expect(page.getByRole("dialog")).toContainText("Permissions");
+  await page.getByRole("dialog").locator('[name="email"]').fill("staff@example.test");
+  await page.getByRole("dialog").getByRole("button",{name:"Save access"}).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await openStudioMenu(page);
+  await page.locator('.admin-sidebar a[href="/admin/audit"]').click();
+  await expect(page.getByRole("heading",{name:"Audit log"})).toBeVisible();
+});
+
+test("restricted admin cannot open other sections", async ({page}) => {
+  await start(page,390,"admin");
+  await page.evaluate(()=>window.updateFixture({group:"users",id:"test"},{permissions:["products"]}));
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent("navigate",{detail:"/admin"})));
+  await expect(page.locator(".admin-sidebar a.active")).toHaveAttribute("href","/admin/products");
+  await expect(page.locator('.admin-sidebar a[href="/admin/orders"]')).toHaveCount(0);
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent("navigate",{detail:"/admin/admins"})));
+  await expect(page.getByText("Your account does not have permission to view this page.")).toBeVisible();
 });
