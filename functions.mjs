@@ -2,6 +2,7 @@ import { HttpsError } from "./api-errors.mjs";
 import { createHash } from "node:crypto";
 import { address, check, serves, quote, stages, validId } from "./commerce.js";
 import { submitReceipt, readReceipt } from "./receipts.mjs";
+import { deleteOrder } from "./order-deletion.mjs";
 
 // Parse only server-side configuration. Vercel and dotenv can preserve
 // escaped newlines differently when pasting a multi-line service key.
@@ -138,6 +139,7 @@ async function checkout(data, uid, token) {
         );
         return { id, totalAmount: old.totalAmount };
       }
+      check(!(await tx.get(ref("_deletedOrders", id))).exists, "Order reference already used. Review your orders.");
     }
     const settings = (await tx.get(ref("settings", "store"))).data();
     check(settings, "Store configuration unavailable.");
@@ -320,7 +322,7 @@ async function orderAction(data, uid) {
 async function storeAction(d, token, ip) {
   const uid = token?.uid;
   check(
-    ["quote", "place", "proof", "receipt", "review", "manage", "subscribe"].includes(d.action),
+    ["quote", "place", "proof", "receipt", "review", "manage", "subscribe", "deleteOrder"].includes(d.action),
     "Invalid request.",
   );
   if (d.action === "subscribe") {
@@ -336,6 +338,8 @@ async function storeAction(d, token, ip) {
   await limit(uid + ":" + d.action, d.action === "place" ? 6 : d.action === "proof" ? 10 : 30);
   if (d.action === "proof") return await submitReceipt(db, ref, d, uid, stamp);
   if (d.action === "receipt") return await readReceipt(ref, d, uid);
+  if (d.action === "deleteOrder")
+    return await deleteOrder(db, ref, d, uid, stamp, (n) => FieldValue.increment(n));
   return await (["quote", "place"].includes(d.action) ? checkout(d, uid, token) : orderAction(d, uid));
 }
 const statuses = {

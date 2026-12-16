@@ -603,3 +603,34 @@ test("admin can reset the storefront while keeping store settings and restoring 
   await page.locator('.admin-sidebar a[href="/admin/settings"]').click();
   await expect(page.locator('[name="upiId"]')).toHaveValue("test@example");
 });
+
+test("admin can delete an order from beside its ID after confirmation", async ({ page }) => {
+  await start(page, 390, "admin");
+  await page.goto("/admin/orders");
+  await expect(page.locator("#records")).toBeVisible();
+  await page.evaluate(() => window.updateFixture({ group: "orders", id: "order-test" }, {
+    userId: "test", userEmail: "shopper@example.test", status: "Pending", paymentMethod: "COD",
+    paymentStatus: "Unpaid – Cash on Delivery", totalAmount: 500, items: [{ productId: "p0", qty: 1 }],
+  }));
+  const row = page.locator("tr").filter({ hasText: "order-test" });
+  await row.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("dialog")).toContainText("No refund is issued");
+  await page.getByRole("dialog").getByRole("button", { name: "Delete order" }).click();
+  await expect(row).toHaveCount(0);
+});
+
+test("recent orders also offer deletion beside the ID", async ({ page }) => {
+  await start(page, 390, "admin");
+  await page.goto("/admin");
+  await expect(page.locator("#overview")).toBeVisible();
+  await page.evaluate(() => window.updateFixture({ group: "orders", id: "recent-test" }, {
+    userId: "test", status: "Cancelled", paymentMethod: "COD", paymentStatus: "Unpaid – Cash on Delivery", totalAmount: 500,
+  }));
+  await page.locator("#overview [data-delete-order='recent-test']").click();
+  await expect(page.getByRole("dialog")).toContainText("Stock will not be changed");
+  await page.getByRole("dialog").getByRole("button", { name: "Delete order" }).click();
+  await expect(page.locator("#overview [data-delete-order='recent-test']")).toHaveCount(0);
+});

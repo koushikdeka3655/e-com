@@ -28,6 +28,17 @@
 .product-actions [data-delete-product] {
   color: var(--error);
 }
+.order-id-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.order-id-actions [data-delete-order] {
+  color: var(--error);
+  min-height: 44px;
+}
 .delete-actions .btn {
   flex: 1 0 auto;
 }

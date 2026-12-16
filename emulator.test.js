@@ -208,6 +208,20 @@ try {
   const shopper = await customer();
   await db.doc("products/" + pid).update({ stock: 1 });
   await setDoc(doc(shopper.client, "carts", shopper.uid), { items: single });
+  const pending = { ...cod, id: crypto.randomUUID() };
+  await shopper.invoke(pending);
+  const remove = { action: "deleteOrder", id: pending.id, status: "Pending", paymentStatus: "Unpaid – Cash on Delivery" };
+  await assert.rejects(shopper.invoke(remove), { code: "PERMISSION_DENIED" });
+  await assert.rejects(b.invoke({ ...remove, status: "Delivered" }), /Order changed/);
+  await b.invoke(remove);
+  await b.invoke(remove);
+  assert.equal((await db.doc("orders/" + pending.id).get()).exists, false);
+  assert.equal((await db.doc("products/" + pid).get()).data().stock, 1);
+  assert.equal((await db.doc("_deletedOrders/" + pending.id).get()).data().order.userId, shopper.uid);
+  await assert.rejects(getDoc(doc(b.client, "_deletedOrders", pending.id)), { code: "permission-denied" });
+  await assert.rejects(shopper.invoke(pending), /reference already used/);
+  console.log("PASS admin-only order deletion, private audit, stock restoration and retry safety");
+  await setDoc(doc(shopper.client, "carts", shopper.uid), { items: single });
   const removeProduct = (client) => runTransaction(client, async (tx) => {
     const product = doc(client, "products", pid);
     assert.equal((await tx.get(product)).data().stock, 1);
