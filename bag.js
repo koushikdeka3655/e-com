@@ -21,7 +21,8 @@ import {
   input,
   busy,
 } from "./ui.js";
-import { db, doc, setDoc, serverTimestamp, call, submitProof } from "./firebase.js";
+import { db, doc, setDoc, serverTimestamp, call, submitProof, checkCheckoutBackend } from "./firebase.js";
+import QRCode from "qrcode";
 import { price, methods, totals, fields, address, serves, choices } from "./commerce.js";
 import { shelf } from "./catalog.js";
 import "./customer.css";
@@ -224,6 +225,8 @@ export function checkout() {
     <label class="inline"><input type="checkbox" id="billing">Use a different billing address</label><div id="bill"></div>
     <h2>Delivery method</h2><div class="stack" id="delivery-options"></div>
     <h2>Payment</h2><div class="stack" id="payment-options"></div>
+    <div id="checkout-readiness" role="status">Checking checkout availability…</div>
+    <button type="button" class="under" id="retry-checkout" hidden>Retry connection</button>
     <p id="upi-note" hidden>Place your order to see the QR code for the final amount. After paying, upload a screenshot for manual verification.</p>
     </form><div id="order-cost" aria-live="polite">${summary(true)}</div></div>`,
     "01 Bag  /  02 Delivery & payment  /  03 Confirmation",
@@ -250,7 +253,7 @@ function updateCheckout() {
       : "") +
     (cod || upi ? "" : "<p>No payment method is available for this order.</p>");
   const b = $('[form="checkout-form"]');
-  b.disabled = Boolean(issues()) || !(cod || upi);
+  b.disabled = Boolean(issues()) || !(cod || upi) || $("#checkout-form").dataset.backend !== "ready";
   updatePaymentLabel();
 }
 function updatePaymentLabel() {
@@ -276,6 +279,28 @@ export function bindCheckout() {
   if (!f) return;
   bindCoupon($("#order-cost"));
   updateCheckout();
+  const retry = $("#retry-checkout");
+  async function checkBackend() {
+    f.dataset.backend = "checking";
+    retry.hidden = true;
+    $("#checkout-readiness").textContent = "Checking checkout availability…";
+    updateCheckout();
+    try {
+      await checkCheckoutBackend();
+      if (!f.isConnected) return;
+      f.dataset.backend = "ready";
+      $("#checkout-readiness").textContent = "";
+    } catch (error) {
+      if (!f.isConnected) return;
+      f.dataset.backend = "unavailable";
+      const code = /^[A-Z0-9_]+$/.test(error.message) ? " (" + error.message + ")" : "";
+      $("#checkout-readiness").textContent = "Checkout is temporarily unavailable" + code + ". Please try again.";
+      retry.hidden = false;
+    }
+    if (f.isConnected) updateCheckout();
+  }
+  retry.onclick = checkBackend;
+  checkBackend();
   f.onchange = (e) => {
     const el = e.target;
     if (el.id === "billing") $("#bill").innerHTML = el.checked ? addressForm({}, "bill") : "";
@@ -499,11 +524,22 @@ function bindQr(o) {
     refreshButton.disabled = true;
     box.textContent = "Generating QR code…";
     try {
-      const { default: QRCode } = await import("qrcode");
-      const canvas = document.createElement("canvas");
-      canvas.setAttribute("aria-label", "Scan to pay " + money(o.totalAmount) + " via UPI");
-      await QRCode.toCanvas(canvas, uri, { margin: 4, width: 200, errorCorrectionLevel: "M" });
-      box.replaceChildren(canvas);
+      const options = { margin: 4, width: 200, errorCorrectionLevel: "M" };
+      const label = "Scan to pay " + money(o.totalAmount) + " via UPI";
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.setAttribute("aria-label", label);
+        await QRCode.toCanvas(canvas, uri, options);
+        box.replaceChildren(canvas);
+      } catch {
+        // Some mobile browsers cannot render canvas. Generate a local SVG.
+        const svg = await QRCode.toString(uri, { ...options, type: "svg" });
+        const image = document.createElement("img");
+        image.alt = label;
+        image.width = image.height = 200;
+        image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+        box.replaceChildren(image);
+      }
     } catch {
       box.textContent = "QR code unavailable. Refresh or use the UPI app link.";
     } finally {
