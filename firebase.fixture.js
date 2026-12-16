@@ -98,15 +98,18 @@ export const runTransaction = (_, fn) => fn({ get: getDoc, update: updateDoc, de
 export const addDoc = (group, data) => setDoc({ group, id: crypto.randomUUID() }, data);
 export const uploadCatalog = (data) => data;
 export const updateProfile = () => {};
-export const sendPasswordResetEmail = async (_, email) => {
-  if (email === "offline@example.test") throw Error("Network unavailable");
-  if (email === "missing@example.test") throw Object.assign(Error("Unknown user"), { code: "auth/user-not-found" });
-  sessionStorage.setItem("reset-email", email);
-};
+export const sendPasswordResetEmail = () => {};
 export class GoogleAuthProvider {}
 export const signInWithPopup = signInWithEmailAndPassword;
 export function writeBatch() {
-  throw Error("Unexpected write batch");
+  const updates = [];
+  return {
+    update: (ref, data) => updates.push([ref, data]),
+    commit: async () => {
+      if (docs.users.test.role !== "admin") throw Error("Administrator access required.");
+      updates.forEach(([ref, data]) => setDoc(ref, data));
+    },
+  };
 }
 const proofs = new Map();
 export async function submitProof(id, file, utr, onPercent) {

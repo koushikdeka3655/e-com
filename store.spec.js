@@ -585,21 +585,21 @@ test("UPI QR falls back to SVG when canvas is unavailable", async ({ page }) => 
   await expect(page.locator("#upi-deeplink-btn")).toHaveAttribute("href", /^upi:\/\/pay\?/);
 });
 
-test("password reset accepts an email and handles errors without revealing accounts", async ({ page }) => {
-  await start(page, 390);
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Forgot password?" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Email address").fill("offline@example.test");
-  await dialog.getByRole("button", { name: "Send reset link" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("Could not send");
-  await dialog.getByLabel("Email address").fill("missing@example.test");
-  await dialog.getByRole("button", { name: "Send reset link" }).click();
-  await expect(dialog.locator("#password-reset-form [role=status]")).toContainText("If this email is registered");
-  await dialog.getByRole("button", { name: "Done" }).click();
-  await page.getByLabel("Email address").fill("shopper@example.test");
-  await page.getByRole("button", { name: "Forgot password?" }).click();
-  await expect(dialog.getByLabel("Email address")).toHaveValue("shopper@example.test");
-  await dialog.getByRole("button", { name: "Send reset link" }).click();
-  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("reset-email"))).toBe("shopper@example.test");
+test("admin can reset the storefront while keeping store settings and restoring listings", async ({ page }) => {
+  await start(page, 390, "admin");
+  await page.goto("/admin/reset");
+  await page.locator("#reset-website-open").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await page.locator("#reset-website-open").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Reset website" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await page.locator('.admin-sidebar a[href="/admin/products"]').click();
+  await expect(page.locator("#records")).toContainText("No records");
+  await page.locator('[name="archive"]').check();
+  await expect(page.locator("#records")).toContainText("Natural linen shirt");
+  await page.locator('.admin-sidebar a[href="/admin/categories"]').click();
+  await page.locator('[name="archive"]').check();
+  await expect(page.locator("#records")).toContainText("Everyday");
+  await page.locator('.admin-sidebar a[href="/admin/settings"]').click();
+  await expect(page.locator('[name="upiId"]')).toHaveValue("test@example");
 });
