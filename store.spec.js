@@ -559,3 +559,28 @@ test("COD revenue requires explicit collection after delivery", async ({ page })
   await page.locator(".admin-sidebar a[href='/admin']").click();
   await expect(page.locator(".metrics strong").first()).toHaveText("₹949");
 });
+
+test("checkout blocks unavailable API and retries without losing address", async ({ page }) => {
+  await start(page, 390, "customer");
+  await page.evaluate(() => sessionStorage.setItem("checkout-offline", "1"));
+  await page.goto("/product/linen-0");
+  await page.locator("[data-buy]").click();
+  await shipping(page);
+  await expect(page.locator("#checkout-readiness")).toContainText("FIREBASE_CONFIG");
+  await expect(page.locator('[form="checkout-form"]')).toBeDisabled();
+  await page.evaluate(() => sessionStorage.removeItem("checkout-offline"));
+  await page.locator("#retry-checkout").click();
+  await expect(page.locator('[form="checkout-form"]')).toBeEnabled();
+  await expect(page.locator('#checkout-form [name="street"]')).toHaveValue("Test Road");
+});
+
+test("UPI QR falls back to SVG when canvas is unavailable", async ({ page }) => {
+  await start(page, 390, "customer");
+  await checkoutItem(page);
+  await page.evaluate(() => {
+    HTMLCanvasElement.prototype.getContext = () => null;
+  });
+  await page.locator('[form="checkout-form"]').click();
+  await expect(page.locator("#upi-qr-canvas img")).toBeVisible();
+  await expect(page.locator("#upi-deeplink-btn")).toHaveAttribute("href", /^upi:\/\/pay\?/);
+});
