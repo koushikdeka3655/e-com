@@ -79,6 +79,16 @@ export {
 };
 export { onSnapshot } from "firebase/firestore";
 const endpoint = "/api/store";
+
+// Readiness checks never create an order or initiate a payment.
+export async function checkCheckoutBackend() {
+  const response = await fetch(endpoint, { cache: "no-store", signal: globalThis.AbortSignal?.timeout?.(20000) });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.status !== "Store API connected") {
+    const code = body?.error?.status;
+    throw Error(supportCodes.has(code) ? code : "HTTP_" + response.status);
+  }
+}
 const supportCodes = new Set([
   "API_STARTUP",
   "FIREBASE_CONFIG",
