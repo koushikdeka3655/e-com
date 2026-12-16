@@ -634,3 +634,19 @@ test("recent orders also offer deletion beside the ID", async ({ page }) => {
   await page.getByRole("dialog").getByRole("button", { name: "Delete order" }).click();
   await expect(page.locator("#overview [data-delete-order='recent-test']")).toHaveCount(0);
 });
+
+test("admin rejects ad links and accepts direct product images", async ({ page }) => {
+  await start(page, 390, "admin");
+  await page.goto("/admin/products");
+  await page.locator('[data-edit-prod="p0"]').click();
+  const form = page.locator("#prod-form");
+  await form.locator('[name="urls"]').fill("https://www.google.com/aclk?adurl=example");
+  await form.locator('[type="submit"]').click();
+  await expect(form.getByRole("alert")).toContainText("direct image link");
+  await page.route("https://images.example.test/kurta.jpg", (route) =>
+    route.fulfill({ path: "portrait.webp", contentType: "image/webp" }),
+  );
+  await form.locator('[name="urls"]').fill("https://images.example.test/kurta.jpg");
+  await form.locator('[type="submit"]').click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+});

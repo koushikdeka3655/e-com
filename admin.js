@@ -5,7 +5,6 @@ import {
   esc,
   img,
   pic,
-  secure,
   link,
   modal,
   close,
@@ -343,12 +342,42 @@ async function upload(file) {
   if (!file.type.startsWith("image/") || file.size > 12000000) throw Error("Choose an image under 12 MB.");
   return uploadCatalog(await compressImageFile(file, 1400, 0.82));
 }
+async function checkImageLink(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw Error("Enter a valid HTTPS image link.");
+  }
+  if (
+    url.protocol !== "https:" || url.username || url.password ||
+    /(?:^|\/)aclk(?:\/|$)/i.test(url.pathname) || url.searchParams.has("adurl") ||
+    (/(^|\.)google\.[a-z.]+$/i.test(url.hostname) && /^\/url\/?$/i.test(url.pathname))
+  )
+    throw Error("Use a direct image link instead of an ad or page link, or upload the image.");
+  await new Promise((resolve, reject) => {
+    const image = new Image();
+    const finish = (ok) => {
+      clearTimeout(timer);
+      image.onload = image.onerror = null;
+      if (ok) resolve();
+      else {
+        image.removeAttribute("src");
+        reject(Error("This link could not load as an image. Use a direct image link or upload the file."));
+      }
+    };
+    const timer = setTimeout(() => finish(false), 12000);
+    image.onload = () => finish(image.naturalWidth > 0);
+    image.onerror = () => finish(false);
+    image.src = url.href;
+  });
+}
 function editor(type, x = {}) {
   const isProduct = type === "products",
     isCat = type === "categories";
   const old = x.images || (x.image ? [x.image] : []);
   const media = `<div class="row">${old.map((u, i) => `<label class="inline"><img width="70" src="${img(u)}" alt="Image ${i + 1}">${check("keep" + i, "Keep", true)}</label>`).join("")}</div>
-    ${area("urls", "Add HTTPS image URLs, one per line", "")}${input("files", "Upload images", "", 'multiple accept="image/*"', "file")}`;
+    ${area("urls", "Add direct HTTPS image URLs, one per line", "")}${input("files", "Upload images", "", 'multiple accept="image/*"', "file")}`;
   modal(
     pages[type],
     `<form id="prod-form" class="stack">${
@@ -387,7 +416,7 @@ function editor(type, x = {}) {
           .split("\n")
           .map((v) => v.trim())
           .filter(Boolean);
-        if (urls.some((u) => !secure(u))) throw Error("Only HTTPS image links are allowed.");
+        await Promise.all(urls.map(checkImageLink));
         const images = [...old.filter((_, i) => d["keep" + i]), ...urls];
         for (const file of form.elements.files.files) images.push(await upload(file));
         if (images.join("").length > 820000) throw Error("Use fewer or smaller images, or paste HTTPS image links.");
