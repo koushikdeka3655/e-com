@@ -47,6 +47,7 @@ const pages = {
   orders: "Orders",
   payments: "Payment Verification",
   customers: "Customers",
+  newsletter: "VELORA Letters",
   coupons: "Coupons",
   reviews: "Reviews",
   content: "Homepage",
@@ -843,6 +844,39 @@ function watchOrders(target, draw) {
     ),
   );
 }
+function watchNewsletter() {
+  const target = $("#letter-records"), search = $("#letter-search");
+  let entries = [], page = 0;
+  const perPage = 25;
+  function draw() {
+    const q = search.value.trim().toLowerCase();
+    const filtered = entries.filter((x) => String(x.email || "").toLowerCase().includes(q));
+    const pages = Math.max(1, Math.ceil(filtered.length / perPage));
+    page = Math.min(page, pages - 1);
+    const date = (t) => t?.seconds
+      ? new Date(t.seconds * 1000).toLocaleString("en-IN", {
+          timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short",
+        }) + " IST"
+      : "—";
+    target.innerHTML = `<p role="status">${filtered.length} subscriber${filtered.length === 1 ? "" : "s"}</p>` +
+      table(["Email address", "Subscribed"], filtered.slice(page * perPage, (page + 1) * perPage)
+        .map((x) => [esc(x.email), esc(date(x.createdAt))])) +
+      (pages > 1 ? `<div class="pager row"><button class="under" data-letter-page="-1" ${page === 0 ? "disabled" : ""}>Previous</button>
+        <span>${page + 1} / ${pages}</span><button class="under" data-letter-page="1" ${page === pages - 1 ? "disabled" : ""}>Next</button></div>` : "");
+  }
+  search.oninput = () => { page = 0; draw(); };
+  target.onclick = (event) => {
+    const step = event.target.closest("[data-letter-page]");
+    if (step) { page += Number(step.dataset.letterPage); draw(); }
+  };
+  watchPage(onSnapshot(collection(db, "subscribers"), (snapshot) => {
+    if (!target.isConnected) return;
+    entries = rows(snapshot).sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+    draw();
+  }, () => {
+    if (target.isConnected) target.innerHTML = '<p role="alert">Subscriber list unavailable. <button class="under" data-reload>Reload</button></p>';
+  }));
+}
 export async function admin(route) {
   if (s.profile?.role !== "admin") throw Error("Access restricted.");
   const page = route.split("/")[2] || "overview";
@@ -865,6 +899,11 @@ export async function admin(route) {
           if (order) confirmOrderDeletion(order);
         };
       });
+  } else if (page === "newsletter") {
+    body = `<p>View email addresses subscribed to VELORA Letters.</p>
+      ${input("letterSearch", "Search email", "", 'id="letter-search" placeholder="Search subscribers"', "search")}
+      <div id="letter-records" aria-live="polite"><p role="status">Loading subscribers…</p></div>`;
+    bind = watchNewsletter;
   } else if (page === "reset") {
     body = `<p>Reset the storefront catalog and homepage. Orders and customers will be kept.</p>
       <button type="button" class="btn" id="reset-website-open">Reset website</button>`;

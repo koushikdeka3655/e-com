@@ -668,3 +668,18 @@ test("editorial slides and collection colour and size filters", async ({ page })
   await page.getByRole("button", { name: "Size guide" }).click();
   await expect(page.getByRole("dialog")).toContainText("Measure your chest");
 });
+
+test("admin can view and search VELORA Letters subscribers", async ({ page }) => {
+  await start(page, 390, "admin");
+  await page.goto("/admin");
+  await expect(page.locator(".admin-sidebar")).toBeVisible();
+  await page.evaluate(() => {
+    window.updateFixture({ group: "subscribers", id: "one" }, { email: "reader@example.com", createdAt: { seconds: 1700000000 } });
+    window.updateFixture({ group: "subscribers", id: "two" }, { email: "other@example.com", createdAt: { seconds: 1700000001 } });
+  });
+  await page.locator('.admin-sidebar a[href="/admin/newsletter"]').click();
+  await expect(page.locator("#letter-records")).toContainText("reader@example.com");
+  await page.locator("#letter-search").fill("other@");
+  await expect(page.locator("#letter-records")).toContainText("other@example.com");
+  await expect(page.locator("#letter-records")).not.toContainText("reader@example.com");
+});
