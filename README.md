@@ -4,12 +4,11 @@
 
 Admin mein **VELORA Letters → Write and send offer emails** kholen. Offer ki exact details likhkar draft banayein, edit aur preview karein. Test email configured Gmail par bhej sakte hain. Send confirm karne par subscribed readers ko individual emails jaate hain. Page band hone par campaign ko saved list se resume kar sakte hain. Uncertain delivery par Gmail Sent check karein. Email dobara automatically nahi bheja jaata.
 
-Gmail connect karne ke liye pehle apna Gmail account banayein ya use karein. `vellora@gmail.com` sirf tab use ho sakta hai jab Google par woh available ho aur aap uske owner hon. [Google App Password](https://support.google.com/accounts/answer/185833) ke liye 2-Step Verification chahiye.
+Gmail connect karne ke liye pehle apna Gmail account banayein ya use karein. `vellora@gmail.com` sirf tab use ho sakta hai jab Google par woh available ho aur aap uske owner hon. [Google App Password](https://support.google.com/accounts/answer/185833) ke liye 2-Step Verification chahiye. **Offer campaigns → Gmail connection** mein address aur App Password daal kar Connect Gmail dabayein. Server SMTP verify karta hai aur credentials encrypted form mein private Firestore document mein rakhta hai. Disconnect se website ka connection band hota hai. Google Account se App Password revoke karna ho to Google settings use karein.
 
 Vercel project ki **Settings → Environment Variables** mein Production ke liye sensitive variables set karein aur redeploy karein.
 
-- `GMAIL_USER` mein owned Gmail address
-- `GMAIL_APP_PASSWORD` mein Google App Password
+- `GMAIL_USER` aur `GMAIL_APP_PASSWORD` optional environment-based fallback hain. Admin connection ko preference milti hai.
 - `OPENAI_API_KEY` mein OpenAI API key for AI drafts. Key absent ho to editable template use hota hai.
 - Optional `OPENAI_MODEL` default `gpt-4.1-mini`
 

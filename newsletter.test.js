@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { unsubscribeToken, verifyUnsubscribe, validateLetter, offerInput, templateDraft, newsletterAction } from "./newsletter.mjs";
+import { unsubscribeToken, verifyUnsubscribe, validateLetter, offerInput, templateDraft, newsletterAction,
+  gmailCredentials, encryptGmail, decryptGmail } from "./newsletter.mjs";
 
 test("unsubscribe links authenticate the subscriber ID", () => {
   const id = "a".repeat(64), token = unsubscribeToken(id, "secret");
@@ -21,6 +22,7 @@ function database() {
   const ref = (group, id) => {
     const key = group + "/" + id;
     return { id, key, get: async () => ({ data: () => docs.get(key) }),
+      set: async (value) => docs.set(key, value),
       delete: async () => docs.delete(key) };
   };
   const collection = (group) => ({
@@ -36,6 +38,28 @@ function database() {
   }) };
   return { db, ref, docs, stamp: () => ({ seconds: 1 }), secret: "test" };
 }
+test("Gmail connection verifies before storing encrypted credentials", async () => {
+  const store = database(), credentials = gmailCredentials("Owner@gmail.com", "abcd efgh ijkl mnop");
+  const encrypted = encryptGmail(credentials, "server-secret");
+  assert.equal(JSON.stringify(encrypted).includes(credentials.password), false);
+  assert.deepEqual(decryptGmail(encrypted, "server-secret"), credentials);
+  assert.throws(() => decryptGmail(encrypted, "wrong-secret"));
+  assert.throws(() => gmailCredentials("owner@gmail.com", "normal-password"));
+  const ctx = { ...store, verifyMail: async (value) => assert.deepEqual(value, credentials) };
+  await newsletterAction("newsletterConnect", credentials, ctx);
+  assert.equal(JSON.stringify([...store.docs.values()]).includes(credentials.password), false);
+  const status = await newsletterAction("newsletterStatus", {}, ctx);
+  assert.equal(status.sender, "owner@gmail.com");
+  assert.equal(status.sendingConfigured, true);
+  assert.equal(JSON.stringify(status).includes(credentials.password), false);
+  await assert.rejects(newsletterAction("newsletterDisconnect", {}, ctx));
+  await newsletterAction("newsletterDisconnect", { confirmed: true }, ctx);
+  assert.equal((await newsletterAction("newsletterStatus", {}, ctx)).sendingConfigured, false);
+  await assert.rejects(newsletterAction("newsletterConnect", credentials, {
+    ...store, verifyMail: async () => { throw Error("invalid"); },
+  }));
+  assert.equal((await newsletterAction("newsletterStatus", {}, ctx)).sendingConfigured, false);
+});
 test("campaign sends only to subscribed recipients and records uncertain delivery", async () => {
   const store = database(), id = "a".repeat(64), calls = [];
   store.docs.set("subscribers/" + id, { email: "reader@example.com" });

@@ -700,3 +700,20 @@ test("admin can prepare and save an offer while sending is disconnected", async 
   await expect(page.locator("#campaign-message")).toContainText("Draft saved");
   await expect(page.locator("#campaign-list option")).toHaveCount(2);
 });
+
+test("admin can connect and disconnect Gmail without exposing its password", async ({ page }) => {
+  await start(page, 390, "admin");
+  await page.goto("/admin/campaigns");
+  await page.locator("#gmail-settings summary").click();
+  await page.locator('#gmail-form [name="user"]').fill("owner@gmail.com");
+  await page.locator('#gmail-form [name="password"]').fill("abcdefghijklmnop");
+  await page.locator('#gmail-form [type="submit"]').click();
+  await expect(page.locator("#campaign-config")).toContainText("Gmail connected · owner@gmail.com");
+  await expect(page.locator('#gmail-form [name="password"]')).toHaveValue("");
+  await expect(page.locator("#send-letter")).toBeEnabled();
+  await page.locator("#gmail-settings summary").click();
+  await page.locator("#disconnect-gmail").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
+  await expect(page.locator("#campaign-config")).toContainText("Gmail not connected");
+  await expect(page.locator("#send-letter")).toBeDisabled();
+});

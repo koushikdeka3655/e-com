@@ -5,6 +5,17 @@ export function campaignPage() {
   return `<div class="stack" id="campaign-manager">
     <p>Write an offer, prepare a newsletter and send it to subscribed readers.</p>
     <p id="campaign-config" role="status">Checking email configuration…</p>
+    <details id="gmail-settings"><summary>Gmail connection</summary>
+      <p>Connect a Gmail account using a 16-character Google App Password. Enable 2-Step Verification in your Google Account first.</p>
+      <p><a class="under" href="https://support.google.com/accounts/answer/185833" target="_blank" rel="noopener noreferrer">Google App Password help ↗</a></p>
+      <form id="gmail-form" class="stack" autocomplete="off">
+        <label>Gmail address<input name="user" type="email" value="vellora@gmail.com" required autocomplete="username"></label>
+        <label>Google App Password<input name="password" type="password" required autocomplete="new-password" placeholder="16-character App Password"></label>
+        <div class="row"><button type="submit" class="btn">Connect Gmail</button>
+        <button type="button" class="btn outline" id="disconnect-gmail" hidden>Disconnect Gmail</button></div>
+        <p id="gmail-message" role="status"></p>
+      </form>
+    </details>
     <label>Saved campaigns<select id="campaign-list"><option value="">New campaign</option></select></label>
     <form id="campaign-form" class="stack">
       <label>Offer name<input name="title" maxlength="150" placeholder="e.g. Winter collection"></label>
@@ -27,8 +38,19 @@ export function campaignPage() {
 export function bindCampaigns() {
   const root = $("#campaign-manager"), form = $("#campaign-form"), list = $("#campaign-list");
   const message = $("#campaign-message"), config = $("#campaign-config");
+  const gmailForm = $("#gmail-form"), gmailMessage = $("#gmail-message");
+  if (new URLSearchParams(location.search).get("connect") === "gmail") $("#gmail-settings").open = true;
   const buttons = ["generate-letter", "preview-letter", "save-letter", "test-letter", "send-letter"];
   let settings = {}, campaigns = [], current = "", running = false, working = false, pause = false;
+  function showSettings(status) {
+    settings = status;
+    config.textContent = (status.sendingConfigured ? "Gmail connected · " + status.sender :
+      "Gmail not connected. Open Gmail connection to connect your account.") +
+      (status.aiConfigured ? " · AI drafting configured." : " · AI key not configured.");
+    if (status.sender) gmailForm.elements.user.value = status.sender;
+    $("#disconnect-gmail").hidden = !status.sendingConfigured;
+    controls();
+  }
   const say = (s) => { if (root.isConnected) message.textContent = s; };
   function controls() {
     const item = campaigns.find((x) => x.id === current);
@@ -154,14 +176,40 @@ export function bindCampaigns() {
     };
   });
   $("#pause-letter").onclick = () => { pause = true; say("Pausing after the current email…"); };
+  gmailForm.onsubmit = async (event) => {
+    event.preventDefault();
+    if (running || working) return;
+    const submit = $("button[type=submit]", gmailForm);
+    working = true; submit.disabled = true; controls();
+    gmailMessage.textContent = "Verifying Gmail connection…";
+    try {
+      await call("newsletterConnect", { user: gmailForm.elements.user.value, password: gmailForm.elements.password.value });
+      showSettings(await call("newsletterStatus"));
+      gmailMessage.textContent = "Gmail connected.";
+      $("#gmail-settings").open = false;
+    } catch (error) { gmailMessage.textContent = error.message || "Gmail connection failed."; }
+    finally {
+      gmailForm.elements.password.value = "";
+      working = false; submit.disabled = false; controls();
+    }
+  };
+  $("#disconnect-gmail").onclick = () => {
+    if (running || working) return;
+    modal("Disconnect Gmail", '<p>Stop using this Gmail account for VELORA Letters?</p><div class="row"><button class="btn outline" data-close>Cancel</button><button class="btn" id="confirm-disconnect">Disconnect</button></div>');
+    $("#confirm-disconnect").onclick = async () => {
+      close(); working = true; controls();
+      try {
+        await call("newsletterDisconnect", { confirmed: true });
+        showSettings(await call("newsletterStatus"));
+        gmailMessage.textContent = "Gmail disconnected.";
+      } catch (error) { gmailMessage.textContent = error.message || "Could not disconnect Gmail."; }
+      finally { working = false; controls(); }
+    };
+  };
   form.onsubmit = (event) => event.preventDefault();
   Promise.all([call("newsletterStatus"), reload()]).then(([status]) => {
     if (!root.isConnected) return;
-    settings = status;
-    config.textContent = (status.sendingConfigured ? "Gmail configured · " + status.sender :
-      "Gmail not connected. Configure GMAIL_USER and GMAIL_APP_PASSWORD in Vercel.") +
-      (status.aiConfigured ? " · AI drafting configured." : " · AI key not configured.");
-    controls();
+    showSettings(status);
   }).catch((error) => { config.textContent = error.message || "Email configuration unavailable."; controls(); });
   controls();
 }

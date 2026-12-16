@@ -1,16 +1,56 @@
-import { createHmac, timingSafeEqual, randomUUID } from "node:crypto";
+import { createHmac, timingSafeEqual, randomUUID, randomBytes, createHash, createCipheriv, createDecipheriv } from "node:crypto";
 import { HttpsError } from "./api-errors.mjs";
 
 const fail = (message) => { throw new HttpsError("failed-precondition", message); };
 const emailOK = (s) => typeof s === "string" && s.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
-const sender = () => {
+const environmentSender = () => {
   const user = (process.env.GMAIL_USER || "").trim().toLowerCase();
   const password = (process.env.GMAIL_APP_PASSWORD || "").replace(/\s/g, "");
   return /^[a-z0-9.]+@gmail\.com$/.test(user) && password ? { user, password } : null;
 };
+export function gmailCredentials(user, password) {
+  user = typeof user === "string" ? user.trim().toLowerCase() : "";
+  password = typeof password === "string" ? password.replace(/\s/g, "") : "";
+  if (!/^[a-z0-9.]+@gmail\.com$/.test(user) || user.length > 254 || !/^[a-z0-9]{16}$/i.test(password))
+    fail("Enter a Gmail address and its 16-character Google App Password.");
+  return { user, password };
+}
+const mailKey = (secret) => createHash("sha256").update("velora-mail-config-v1:" + secret).digest();
+export function encryptGmail(config, secret) {
+  const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", mailKey(secret), iv);
+  cipher.setAAD(Buffer.from("velora-gmail-v1"));
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(config), "utf8"), cipher.final()]);
+  return { version: 1, iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), ciphertext: ciphertext.toString("base64") };
+}
+export function decryptGmail(data, secret) {
+  try {
+    if (data?.version !== 1) throw Error();
+    const decipher = createDecipheriv("aes-256-gcm", mailKey(secret), Buffer.from(data.iv, "base64"));
+    decipher.setAAD(Buffer.from("velora-gmail-v1"));
+    decipher.setAuthTag(Buffer.from(data.tag, "base64"));
+    const plain = Buffer.concat([decipher.update(Buffer.from(data.ciphertext, "base64")), decipher.final()]);
+    const config = JSON.parse(plain.toString("utf8"));
+    return gmailCredentials(config.user, config.password);
+  } catch { fail("Gmail connection could not be decrypted. Connect Gmail again."); }
+}
+async function readSender(ref, secret) {
+  const saved = (await ref("_mailConfig", "gmail").get()).data();
+  if (!saved) return environmentSender();
+  if (saved.disabled) return null;
+  return decryptGmail(saved.encrypted, secret);
+}
+async function verifyGmail(config) {
+  const { default: nodemailer } = await import("nodemailer");
+  const transport = nodemailer.createTransport({
+    host: "smtp.gmail.com", port: 465, secure: true,
+    auth: { user: config.user, pass: config.password },
+    connectionTimeout: 12000, greetingTimeout: 12000, socketTimeout: 15000,
+  });
+  try { await transport.verify(); } finally { transport.close(); }
+}
 export const newsletterActions = new Set([
   "newsletterStatus", "newsletterDraft", "newsletterSave", "newsletterList",
-  "newsletterStart", "newsletterStep", "newsletterTest", "unsubscribe",
+  "newsletterStart", "newsletterStep", "newsletterTest", "newsletterConnect", "newsletterDisconnect", "unsubscribe",
 ]);
 export function unsubscribeToken(id, secret) {
   return id + "." + createHmac("sha256", secret).update("velora-unsubscribe:" + id).digest("hex");
@@ -87,14 +127,28 @@ const publicCampaign = (id, x) => ({
   total: x.recipientIds?.length || 0, processed: x.cursor || 0,
   sent: x.sent || 0, skipped: x.skipped || 0, uncertain: x.uncertain || 0,
 });
-export async function newsletterAction(action, d, { db, ref, stamp, secret, sendMail = deliver }) {
-  const config = sender();
+export async function newsletterAction(action, d, { db, ref, stamp, secret, sendMail = deliver, verifyMail = verifyGmail }) {
   if (action === "unsubscribe") {
     const id = verifyUnsubscribe(d.token, secret);
     if (!id) fail("This unsubscribe link is invalid.");
     await ref("subscribers", id).delete();
     return { ok: true };
   }
+  if (action === "newsletterConnect") {
+    const config = gmailCredentials(d.user, d.password);
+    try { await verifyMail(config); }
+    catch { fail("Gmail verification failed. Check the address and Google App Password."); }
+    await ref("_mailConfig", "gmail").set({ encrypted: encryptGmail(config, secret), updatedAt: stamp() });
+    return { ok: true };
+  }
+  if (action === "newsletterDisconnect") {
+    if (d.confirmed !== true) fail("Confirm disconnection first.");
+    await ref("_mailConfig", "gmail").set({ disabled: true, updatedAt: stamp() });
+    return { ok: true };
+  }
+  let config = null;
+  if (["newsletterStatus", "newsletterTest", "newsletterStart", "newsletterStep"].includes(action))
+    config = await readSender(ref, secret);
   if (action === "newsletterStatus")
     return { sender: config?.user || "", sendingConfigured: Boolean(config), aiConfigured: Boolean(process.env.OPENAI_API_KEY) };
   if (action === "newsletterDraft") return draftOffer(offerInput(d.title, d.details));

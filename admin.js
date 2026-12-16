@@ -907,6 +907,7 @@ export async function admin(route) {
   } else if (page === "newsletter") {
     body = `<p>View email addresses subscribed to VELORA Letters.</p>
       ${link("/admin/campaigns", "Write and send offer emails →", "under")}
+      ${link("/admin/campaigns?connect=gmail", "Connect Gmail →", "under")}
       ${input("letterSearch", "Search email", "", 'id="letter-search" placeholder="Search subscribers"', "search")}
       <div id="letter-records" aria-live="polite"><p role="status">Loading subscribers…</p></div>`;
     bind = watchNewsletter;

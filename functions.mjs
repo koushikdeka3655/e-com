@@ -327,7 +327,8 @@ async function storeAction(d, token, ip) {
     else {
       if (!uid || (await ref("users", uid).get()).data()?.role !== "admin")
         throw new HttpsError("permission-denied", "Administrator access required.");
-      await limit(uid + ":" + d.action, d.action === "newsletterStep" ? 120 : d.action === "newsletterTest" ? 3 : 30);
+      await limit(uid + ":" + d.action,
+        d.action === "newsletterStep" ? 120 : ["newsletterTest", "newsletterConnect", "newsletterDisconnect"].includes(d.action) ? 3 : 30);
     }
     return await newsletterAction(d.action, d, {
       db, ref, stamp, secret: configuration()?.privateKey || "demo-velora-newsletter-test",
