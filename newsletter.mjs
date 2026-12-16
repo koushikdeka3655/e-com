@@ -75,14 +75,21 @@ export function offerInput(title, details) {
   return { title: title.trim(), details: details.trim() };
 }
 export function templateDraft({ title, details }) {
-  return validateLetter("VELORA · " + title, "Dear VELORA reader,\n\n" + details +
+  return validateLetter("VELORA · " + title.slice(0, 140), "Dear VELORA reader,\n\n" + details +
     "\n\nExplore the collection at https://e-com-tau-beige.vercel.app/\n\nWarm regards,\nVELORA");
 }
 async function draftOffer(offer) {
   if (!process.env.OPENAI_API_KEY) return { ...templateDraft(offer), source: "template" };
-  let response;
+  const fallback = (warning) => ({ ...templateDraft(offer), source: "template", warning });
+  const issue = (status) => {
+    if (status === 401 || status === 403) return "OpenAI rejected the key or its permissions. Check the Vercel API key and project access.";
+    if (status === 429) return "OpenAI quota or rate limit reached. Check API billing and usage, then retry.";
+    if (status === 404) return "The configured OpenAI model is unavailable. Check OPENAI_MODEL and project access.";
+    if (status === 400) return "OpenAI rejected the draft settings. Check the configured model.";
+    return "OpenAI is temporarily unavailable. Try AI drafting again later.";
+  };
   try {
-    response = await fetch("https://api.openai.com/v1/responses", {
+    const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST", signal: AbortSignal.timeout(25000),
       headers: { Authorization: "Bearer " + process.env.OPENAI_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -94,14 +101,19 @@ async function draftOffer(offer) {
             required: ["subject", "body"], additionalProperties: false } } },
       }),
     });
-    if (!response.ok) throw Error("provider");
+    if (!response.ok) {
+      // Never log provider response bodies, authorization headers or offer content.
+      console.warn("Newsletter AI request rejected", { status: response.status });
+      return fallback(issue(response.status));
+    }
     const data = await response.json();
     const text = (data.output || []).flatMap((x) => x.content || [])
       .filter((x) => x.type === "output_text").map((x) => x.text).join("");
     const parsed = JSON.parse(text);
     return { ...validateLetter(parsed.subject, parsed.body), source: "ai" };
   } catch {
-    throw new HttpsError("unavailable", "AI drafting failed. Check the OpenAI configuration or write the draft manually.");
+    console.warn("Newsletter AI request could not complete");
+    return fallback("AI drafting could not complete. Check OpenAI connectivity and try again.");
   }
 }
 const site = "https://e-com-tau-beige.vercel.app";

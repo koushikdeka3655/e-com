@@ -17,6 +17,31 @@ test("offer drafts require real input and reject header injection", () => {
   const draft = templateDraft(offerInput("Winter", "10% off selected items until Friday."));
   assert.match(draft.body, /10% off selected items until Friday/);
 });
+test("AI drafting returns an actionable editable fallback on provider errors", async () => {
+  const oldKey = process.env.OPENAI_API_KEY, oldFetch = globalThis.fetch;
+  process.env.OPENAI_API_KEY = "test-key";
+  const input = { title: "Winter", details: "10% off selected pieces." };
+  try {
+    for (const [status, message] of [[401, /key or its permissions/], [429, /quota or rate limit/], [404, /model is unavailable/], [503, /temporarily unavailable/]]) {
+      globalThis.fetch = async () => new Response("{}", { status });
+      const result = await newsletterAction("newsletterDraft", input, {});
+      assert.equal(result.source, "template");
+      assert.match(result.warning, message);
+      assert.match(result.body, /10% off/);
+    }
+    globalThis.fetch = async () => { throw Error("network"); };
+    assert.match((await newsletterAction("newsletterDraft", input, {})).warning, /connectivity/);
+    globalThis.fetch = async () => Response.json({ output: [{ content: [
+      { type: "output_text", text: JSON.stringify({ subject: "Winter at VELORA", body: "10% off selected pieces." }) },
+    ] }] });
+    const result = await newsletterAction("newsletterDraft", input, {});
+    assert.equal(result.source, "ai");
+    assert.equal(result.subject, "Winter at VELORA");
+  } finally {
+    globalThis.fetch = oldFetch;
+    if (oldKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = oldKey;
+  }
+});
 function database() {
   const docs = new Map();
   const ref = (group, id) => {

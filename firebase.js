@@ -135,6 +135,13 @@ async function storeRequest(action, data, user, onPercent) {
       if (xhr.status >= 500) {
         // A hosting failure can return HTML or text. Keep internal details private.
         const code = supportCodes.has(error?.status) ? error.status : "HTTP " + xhr.status;
+        const help = {
+          FIREBASE_CONFIG: "Store server configuration needs attention.",
+          FIRESTORE_ACCESS: "Store database access needs attention.",
+          API_STARTUP: "The store service could not start.",
+          UNAVAILABLE: "The store service is temporarily unavailable. Please retry.",
+        }[code];
+        if (help) return fail(help + " Support code: " + code + ".");
         return fail("The store server could not complete the request. Contact support with code " + code + ".");
       }
       if (xhr.status === 404 || xhr.status === 405)

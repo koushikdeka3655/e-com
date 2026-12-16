@@ -118,7 +118,8 @@ export function bindCampaigns() {
     form.elements.subject.value = result.subject;
     form.elements.body.value = result.body;
     say(result.source === "ai" ? "AI draft ready. Review and edit before sending." :
-      "Template draft ready. Connect OPENAI_API_KEY for AI writing.");
+      result.warning ? result.warning + " An editable template is ready below." :
+        "Template draft ready. Connect OPENAI_API_KEY for AI writing.");
   });
   $("#preview-letter").onclick = () => {
     const data = letter();
