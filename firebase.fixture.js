@@ -191,3 +191,7 @@ export async function call(action, d) {
   return order;
 }
 window.updateFixture = setDoc;
+
+export async function checkCheckoutBackend() {
+  if (sessionStorage.getItem("checkout-offline")) throw Error("FIREBASE_CONFIG");
+}
