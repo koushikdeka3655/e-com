@@ -394,6 +394,8 @@ function editor(type, x = {}) {
     ${number("price", "Price (₹)", x.price, 10000000, 1)}${number("discountPercent", "Discount (%)", x.discountPercent, 99)}
     ${number("stock", "Stock", x.stock)}${["variants", "sizes", "colors"].map((k) => input(k, k + " (comma separated)", escList(x[k]))).join("")}</div>
     ${area("description", "Description", x.description)}${area("specifications", "Specifications", x.specifications)}
+    ${area("care", "Material & care", x.care)}${area("sizeGuide", "Size guide", x.sizeGuide)}
+    ${input("videoUrl", "Product video HTTPS URL (optional)", x.videoUrl, "", "url")}
     <div class="fields">${Object.entries(tags)
       .map(([k, t]) => check(k, t, x[k]))
       .join("")}</div>${media}`
@@ -422,6 +424,7 @@ function editor(type, x = {}) {
         if (images.join("").length > 820000) throw Error("Use fewer or smaller images, or paste HTTPS image links.");
         if (isProduct) {
           if (!d.categorySlug) throw Error("Add a category first.");
+          if (d.videoUrl && !/^https:\/\/[^\s]+$/i.test(d.videoUrl.trim())) throw Error("Use an HTTPS video URL.");
           data = {
             images,
             title: d.title.trim(),
@@ -430,6 +433,9 @@ function editor(type, x = {}) {
             brand: d.brand.trim(),
             description: d.description,
             specifications: d.specifications,
+            care: d.care,
+            sizeGuide: d.sizeGuide,
+            videoUrl: d.videoUrl.trim(),
           };
           data.slug = x.slug || slug(data.title) + "-" + crypto.randomUUID().slice(0, 6);
           for (const k of ["price", "discountPercent", "stock"]) data[k] = Number(d[k]);

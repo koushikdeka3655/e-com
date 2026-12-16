@@ -19,6 +19,8 @@ export default defineConfig({
           "atelier.webp",
           "portrait.webp",
           "editorial.webp",
+          "season-arcade.webp",
+          "season-arcade-mobile.webp",
         ];
         for (const fileName of files) {
           this.emitFile({ type: "asset", fileName, source: readFileSync(fileName) });

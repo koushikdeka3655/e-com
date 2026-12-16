@@ -650,3 +650,21 @@ test("admin rejects ad links and accepts direct product images", async ({ page }
   await form.locator('[type="submit"]').click();
   await expect(page.getByRole("dialog")).toBeHidden();
 });
+
+test("editorial slides and collection colour and size filters", async ({ page }) => {
+  await start(page, 1440);
+  await expect(page.locator(".hero h1")).toHaveText("Elegance in Every Detail.");
+  await page.getByRole("button", { name: "Campaign slide" }).click();
+  await expect(page.locator(".hero h1")).toHaveText("A Study in Style.");
+  await page.getByRole("button", { name: "Collection slide" }).click();
+  await page.evaluate(() => window.updateFixture({ group: "products", id: "p0" }, {
+    colors: ["Ivory"], sizes: ["Medium"], sizeGuide: "Measure your chest before choosing.",
+  }));
+  await page.locator(".hero-actions a").first().click();
+  await page.locator('[name="color"]').selectOption("Ivory");
+  await page.locator('[name="size"]').selectOption("Medium");
+  await expect(page.locator(".product-card")).toHaveCount(1);
+  await page.locator(".product-title").click();
+  await page.getByRole("button", { name: "Size guide" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Measure your chest");
+});

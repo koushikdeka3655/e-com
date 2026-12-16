@@ -55,7 +55,7 @@ try {
 const urls = [];
 async function page(path, title, description, photo, item, links = "") {
   const url = site + path,
-    cover = /^https:\/\//i.test(photo) ? photo : site + "/campaign.webp";
+    cover = /^https:\/\//i.test(photo) ? photo : site + "/season-arcade.webp";
   const nodes = [
     { "@type": "Organization", name: "VELORA", url: site },
     {
@@ -110,7 +110,7 @@ const link = (k, p) => `<a href="/${k}/${encodeURIComponent(p.slug)}">${esc(p.na
 const links = products.map((p) => link("product", p)).join(" ");
 await page(
   "/",
-  "Timeless Essentials",
+  "Elegance in Every Detail",
   "Explore the VELORA collection. Discover new arrivals and thoughtful essentials for everyday living.",
   null,
   null,

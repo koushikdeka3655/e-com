@@ -3,17 +3,18 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>VELORA — Timeless Essentials</title>
+<title>VELORA — Elegance in Every Detail</title>
 <meta name="description" content="Explore the VELORA collection. Discover new arrivals and thoughtful essentials for everyday living.">
 <meta name="theme-color" content="#FAF9F6">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" vite-ignore>
 <link rel="preload" as="font" crossorigin href="./node_modules/@fontsource-variable/cormorant-garamond/files/cormorant-garamond-latin-wght-normal.woff2" type="font/woff2">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/storefront.css">
+<link rel="stylesheet" href="/luxury.css">
 <script>try{document.documentElement.dataset.theme=localStorage.theme||'light'}catch{}</script>
 <script type="module" src="/app.js"></script>
 </head>
-<body>
+<body class="home-page">
 <a href="#app" class="skip">Skip to content</a>
 <div class="topbar" id="store-announcement">Welcome to VELORA</div>
 <header class="site-header">
@@ -27,16 +28,18 @@
 </div>
 <div id="menu" class="panel" hidden></div>
 <div id="search" class="panel" hidden>
+<button type="button" class="panel-close round" data-panel-close aria-label="Close search">×</button>
 <label class="searchline"><span>Search</span><input type="search" id="search-input" placeholder="What are you looking for?" autocomplete="off"></label>
 <div id="matches" aria-live="polite"></div></div>
 <div id="user" class="panel" hidden></div>
 </header>
 <main id="app" tabindex="-1">
-<section class="hero"><picture><source vite-ignore media="(max-width:700px)" srcset="/portrait.webp"><img vite-ignore src="/campaign.webp" srcset="/editorial.webp 1260w, /campaign.webp 1942w" sizes="100vw" fetchpriority="high" width="1942" height="809" alt=""></picture>
-<div class="wrap"><div class="copy"><span class="eyebrow">The Velora Edit</span>
-<h1>Timeless Essentials,<br><em>Thoughtfully Crafted.</em></h1>
-<p>Discover a considered collection for everyday living.</p>
-<div class="hero-actions"><a href="/shop" class="btn white">Shop Now <span aria-hidden="true">⟶</span></a><a href="/shop?sort=new" class="under">Explore Collection</a></div></div></div></section>
+<section class="hero" aria-label="VELORA editorial"><picture><source vite-ignore media="(max-width:700px)" srcset="/season-arcade-mobile.webp"><img vite-ignore src="/season-arcade.webp" fetchpriority="high" width="1536" height="1024" alt=""></picture>
+<div class="wrap"><div class="copy"><span class="eyebrow">The VELORA collection</span>
+<h1>Elegance in Every <em>Detail.</em></h1>
+<p>Timeless pieces. Thoughtfully crafted. Effortlessly yours.</p>
+<div class="hero-actions"><a href="/shop" class="btn white">Explore Collection <span aria-hidden="true">⟶</span></a><a href="/shop?sort=new" class="under">Discover New Arrivals</a></div></div></div>
+<div class="hero-index" aria-label="Editorial slides"><button type="button" data-hero-slide="0" aria-label="01 Collection slide" aria-pressed="true">01</button><i></i><button type="button" data-hero-slide="1" aria-label="02 Campaign slide" aria-pressed="false">02</button></div></section>
 <div id="home-sections"></div>
 </main>
 <footer></footer>

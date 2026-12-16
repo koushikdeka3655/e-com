@@ -4,6 +4,7 @@ import {
   $$,
   esc,
   img,
+  secure,
   link,
   productURL,
   pic,
@@ -43,6 +44,16 @@ const newest = (list) => list.slice().sort((a, b) => (b.createdAt?.seconds || 0)
 const recent = () => s.recent.map(product).filter(Boolean);
 const priceHTML = (p) =>
   `<div class="price">${money(price(p))} ${price(p) < p.price ? `<del>${money(p.price)}</del> <small>${esc(p.discountPercent)}% off</small>` : ""}</div>`;
+const colorHex = {
+  ivory: "#f3eddd", white: "#ffffff", black: "#171717", beige: "#d5c3a5",
+  cream: "#eee5d2", brown: "#75513a", navy: "#26364c", blue: "#527ca4",
+  red: "#ad3432", green: "#53694a", grey: "#888888", gray: "#888888",
+  pink: "#d49ca5", gold: "#b89b72", taupe: "#92877a",
+};
+const swatches = (colors) => `<small class="color-options" aria-label="Available colours">${colors.slice(0, 5).map((c) => {
+  const hex = colorHex[String(c).trim().toLowerCase()];
+  return `<span>${hex ? `<i style="--swatch:${hex}" aria-hidden="true"></i>` : ""}${esc(c)}</span>`;
+}).join("")}</small>`;
 export function heart(p) {
   const on = s.wishlist.includes(p.id);
   return button(
@@ -55,7 +66,9 @@ export function card(p) {
   const url = productURL(p),
     id = esc(p.id),
     stars = rating(p);
-  const badge = p.stock <= 0 ? "Sold out" : p.limited ? "Limited edition" : p.bestSeller ? "Best seller" : "";
+  const created = Number(p.createdAt?.seconds || 0) * 1000;
+  const badge = p.stock <= 0 ? "Sold out" : p.limited ? "Limited edition" : p.bestSeller ? "Bestseller" :
+    created && Date.now() >= created && Date.now() - created < 30 * 86400000 ? "New arrival" : "";
   return `<article class="product-card">
     <div class="media"><a href="${url}" aria-label="View ${esc(p.title)}">${pic(p)}${p.images?.[1] ? `<img class="swap" loading="lazy" src="${img(p.images[1])}" alt="">` : ""}</a>
     ${badge ? `<span class="flag">${badge}</span>` : ""}${heart(p)}
@@ -63,11 +76,7 @@ export function card(p) {
     ${p.stock > 0 ? `<button aria-label="Quick add to bag" data-quick-add="${id}">${icon("plus")}<span>Quick add</span></button>` : ""}</div></div>
     <div class="caption"><small>${esc(p.brand || p.categoryName)}${stars ? " · ★ " + stars.toFixed(1) : ""}</small>
     <a class="product-title" href="${url}">${esc(p.title)}</a>${priceHTML(p)}
-    <small>${esc(
-      options(p)
-        .map((key) => p[key].slice(0, 5).join(" · "))
-        .join(" / "),
-    )}</small></div></article>`;
+    ${p.colors?.length ? swatches(p.colors) : ""}</div></article>`;
 }
 export const grid = (list, mode = "") => `<div class="grid ${mode}">${list.map(card).join("")}</div>`;
 export function shelf(title, list, more = "", count = 4) {
@@ -85,40 +94,44 @@ const unavailable = () =>
     : !s.ready
       ? skeleton()
       : "";
-export function home() {
-  const n = $("#home-sections"),
-    store = s.store;
-  if (!n) return;
-  const hero = $(".hero");
-  if (!hero.dataset.original) hero.dataset.original = hero.innerHTML;
+let heroSlide = 0;
+function renderHero(animate = false) {
+  const hero = $(".hero"), store = s.store;
+  if (!hero) return;
   const custom = store.heroImage && !/photo-1441986300917-64674bd600d8|^\/store.jpg$/.test(store.heroImage);
-  if (custom && $("img", hero).getAttribute("src") !== store.heroImage)
-    $("picture", hero).innerHTML = `<img src="${img(store.heroImage)}" alt="" fetchpriority="high">`;
-  if (!custom && !$("source", hero)) hero.innerHTML = hero.dataset.original;
-  const title = esc(store.heroTitle || "Timeless Essentials, Thoughtfully Crafted.");
-  if (store.heroTitle && store.heroTitle !== "Timeless Essentials, Thoughtfully Crafted.")
-    $("h1", hero).innerHTML = title.includes(", ") ? title.replace(", ", ",<br><em>") + "</em>" : title;
-  else if ($("h1", hero).textContent !== "Timeless Essentials,Thoughtfully Crafted.")
-    $("h1", hero).innerHTML = "Timeless Essentials,<br><em>Thoughtfully Crafted.</em>";
-  $(".copy p", hero).textContent =
-    store.heroSubtitle?.startsWith("Discover small-batch") || !store.heroSubtitle
-      ? "Discover a considered collection for everyday living."
-      : store.heroSubtitle;
+  if (custom) heroSlide = 0;
+  const picture = $("picture", hero);
+  const key = custom || String(heroSlide);
+  if (picture.dataset.slide !== key) {
+    picture.innerHTML = custom
+      ? `<img src="${img(custom)}" alt="" fetchpriority="high">`
+      : heroSlide === 0
+        ? '<source media="(max-width:700px)" srcset="/season-arcade-mobile.webp"><img src="/season-arcade.webp" fetchpriority="high" width="1536" height="1024" alt="">'
+        : '<source media="(max-width:700px)" srcset="/portrait.webp"><img src="/campaign.webp" width="1942" height="809" alt="">';
+    picture.dataset.slide = key;
+  }
+  const defaultTitle = !store.heroTitle || store.heroTitle === "Timeless Essentials, Thoughtfully Crafted.";
+  $("h1", hero).innerHTML = heroSlide ? "A Study in <em>Style.</em>" : defaultTitle ? "Elegance in Every <em>Detail.</em>" : esc(store.heroTitle);
+  $(".copy p", hero).textContent = heroSlide ? "Discover the latest pieces in the VELORA collection." :
+    !store.heroSubtitle || store.heroSubtitle.startsWith("Discover small-batch")
+      ? "Timeless pieces. Thoughtfully crafted. Effortlessly yours." : store.heroSubtitle;
+  $(".copy .eyebrow", hero).textContent = heroSlide ? "The VELORA campaign" : "The VELORA collection";
+  $(".hero-index", hero).hidden = Boolean(custom);
+  $$("[data-hero-slide]", hero).forEach((b) => b.setAttribute("aria-pressed", Number(b.dataset.heroSlide) === heroSlide));
+  if (animate && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+    $(".copy", hero).animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }], { duration: 450, easing: "ease-out" });
+}
+export function home() {
+  const n = $("#home-sections"), store = s.store;
+  if (!n) return;
+  renderHero();
   const enabled = (k) => !store.hiddenSections?.includes(k);
   const active = s.categories.filter((c) => s.products.some((p) => p.categorySlug === c.slug));
-  const cats =
-    active.length && enabled("categories")
-      ? `<section class="wrap block reveal"><div class="between"><h2>Shop by category</h2>${link("/shop", "All products →", "under")}</div><div class="categories">${active.map((c) => `<a href="${path("category", c.slug)}">${pic({ image: c.image || s.products.find((p) => p.categorySlug === c.slug)?.images?.[0], name: c.name })}<span>${esc(c.name)} ${icon("arrow")}</span></a>`).join("")}</div></section>`
-      : "";
-  const banner =
-    store.bannerText && enabled("banner")
-      ? `<section class="promo reveal">${store.bannerImage ? `<img src="${img(store.bannerImage)}" alt="" loading="lazy">` : ""}<h2>${esc(store.bannerText)}</h2>${link("/shop", "Shop now →", "under")}</section>`
-      : "";
+  const cats = active.length && enabled("categories")
+    ? `<section class="wrap block reveal"><div class="section-heading"><div><span class="kicker">The collections</span><h2>Shop by category</h2></div>${link("/shop", "Explore all →", "under")}</div><div class="categories">${active.map((c) => `<a href="${path("category", c.slug)}">${pic({ image: c.image || s.products.find((p) => p.categorySlug === c.slug)?.images?.[0], name: c.name })}<span>${esc(c.name)} ${icon("arrow")}</span></a>`).join("")}</div></section>` : "";
   const opinions = s.reviews.filter((r) => product(r.productId) && r.comment && r.verified).slice(0, 3);
-  const feedback =
-    opinions.length && enabled("reviews")
-      ? `<section class="wrap block"><h2>From our customers</h2><div class="flexgrid">${opinions.map((r) => `<blockquote>“${esc(r.comment)}”<small>Verified buyer · ${link(productURL(product(r.productId)), product(r.productId).title)}</small></blockquote>`).join("")}</div></section>`
-      : "";
+  const feedback = opinions.length && enabled("reviews")
+    ? `<section class="wrap block reveal"><div class="section-heading"><div><span class="kicker">The community</span><h2>From our customers</h2></div></div><div class="flexgrid">${opinions.map((r) => `<blockquote>“${esc(r.comment)}”<small>Verified buyer · ${link(productURL(product(r.productId)), product(r.productId).title)}</small></blockquote>`).join("")}</div></section>` : "";
   const seen = new Set();
   function collection(k, title, items, href) {
     if (!enabled(k)) return "";
@@ -126,34 +139,25 @@ export function home() {
     list.forEach((p) => seen.add(p.id));
     return shelf(title, list, href);
   }
-  const group = (k) =>
-    collection(
-      k,
-      groups[k],
-      s.products.filter((p) => p[k]),
-      "/shop?edit=" + k,
-    );
-  const benefits = [
-    [delivery(), "truck", "/shipping"],
-    [paymentOptions().join(" · "), "bag", "/payments"],
-    ["Track your order", "search", "/track-order"],
-  ].filter((x) => x[0]);
-  n.innerHTML =
-    unavailable() +
-    group("featured") +
-    cats +
-    collection("new", "New arrivals", newest(s.products.filter((p) => p.createdAt)), "/shop?sort=new") +
-    banner +
-    group("bestSeller") +
-    group("trending") +
-    group("limited") +
-    group("curated") +
-    (!seen.size && enabled("featured") ? shelf("The collection", s.products, "/shop") : "") +
-    (enabled("story") ? story() : "") +
-    feedback +
-    shelf("Recently viewed", recent()) +
+  const group = (k, title) => collection(k, title || groups[k], s.products.filter((p) => p[k]), "/shop?edit=" + k);
+  const season = collection("new", "The New Season", newest(s.products.filter((p) => p.createdAt)), "/shop?sort=new");
+  const trends = group("trending", "Trending Now") + group("bestSeller", "Bestsellers");
+  const campaign = enabled("banner") ? `<section class="campaign reveal">
+    <img src="${img(store.bannerImage || "/campaign.webp")}" alt="" loading="lazy">
+    <div><span class="eyebrow">The VELORA campaign</span><h2>${esc(store.bannerText || "A Study in Style")}</h2>
+    ${link("/shop?sort=new", "Discover the collection →", "under")}</div></section>` : "";
+  const edit = group("curated", "The VELORA Edit") + group("limited", "Limited Editions") + group("featured", "Featured Pieces");
+  const look = enabled("shopLook") && s.products.length ? `<section class="look wrap block reveal">
+    <img src="/portrait.webp" alt="" loading="lazy"><div><span class="kicker">The styling room</span><h2>Shop the Look</h2>
+    <p>Explore the pieces in the VELORA collection.</p>${link("/shop", "Browse available pieces →", "under")}</div></section>` : "";
+  const benefits = [[delivery(), "truck", "/shipping"], [paymentOptions().join(" · "), "bag", "/payments"],
+    ["Track your order", "search", "/track-order"]].filter((x) => x[0]);
+  n.innerHTML = unavailable() + cats + season + trends + campaign + edit +
+    (enabled("story") ? story() : "") + look + feedback + shelf("Recently viewed", recent()) +
     `<aside class="benefits wrap">${benefits.map(([txt, i, url]) => `<a href="${url}">${icon(i)}${esc(txt)}</a>`).join("")}</aside>`;
 }
+
+
 export function suggestions(text) {
   const q = text.trim().toLowerCase();
   const matches = s.products
@@ -181,6 +185,8 @@ export function shop(slug) {
   <label>Category<select id="shop-category" name="category">${opts([["", "All categories"], ...s.categories.map((c) => [c.slug, c.name])], slug || q.get("category"))}</select></label>
   <label>Brand<select name="brand">${opts([["", "All brands"], ...[...new Set(s.products.map((p) => p.brand).filter(Boolean))].map((v) => [v, v])], q.get("brand"))}</select></label>
   <label>Collection<select name="edit">${opts([["", "All collections"], ...Object.entries(groups).filter(([k]) => s.products.some((p) => p[k]))], edit)}</select></label>
+  <label>Colour<select name="color">${opts([["", "All colours"], ...[...new Set(s.products.flatMap((p) => p.colors || []))].map((v) => [v, v])], q.get("color"))}</select></label>
+  <label>Size<select name="size">${opts([["", "All sizes"], ...[...new Set(s.products.flatMap((p) => p.sizes || []))].map((v) => [v, v])], q.get("size"))}</select></label>
   <div class="range"><label>Maximum price<input type="number" id="shop-max-price" name="price" min="0" max="${max}" value="${esc(q.get("price") || max)}"></label>
   <input aria-label="Maximum price slider" id="range" type="range" min="0" max="${max}" value="${esc(q.get("price") || max)}"></div>
   <label>Rating<select name="rating">${opts(
@@ -193,11 +199,11 @@ export function shop(slug) {
     q.get("rating"),
   )}</select></label>
   <label class="inline"><input type="checkbox" name="stock" ${q.has("stock") ? "checked" : ""}>In stock only</label>`;
-  return section(
-    groups[edit] ||
+  const title = groups[edit] ||
       s.categories.find((c) => c.slug === slug)?.name ||
-      (q.get("sort") === "new" ? "New arrivals" : "The collection"),
-    `<div class="shop-tools between"><button class="outline btn" data-filter>${icon("filter")} Filters</button>
+      (q.get("sort") === "new" ? "New arrivals" : "The collection");
+  return `<section class="collection-hero"><img src="/season-arcade.webp" alt=""><div><span class="kicker">VELORA / Shop</span><h1>${esc(title)}</h1></div></section>
+  <section class="wrap block collection-body"><div class="shop-tools between"><button class="outline btn" data-filter>${icon("filter")} Filters</button>
   <span id="count" role="status"></span><select id="sort" aria-label="Sort by">${opts(
     [
       ["", "Recommended"],
@@ -209,9 +215,7 @@ export function shop(slug) {
     q.get("sort"),
   )}</select>
   ${button("grid", "Grid view", 'data-layout="grid"')}${button("list", "List view", 'data-layout="list"')}</div>
-  <div id="chips"></div><div class="browse"><form id="filter-options" class="stack">${filters}<button class="under" type="reset">Clear all filters</button><button data-done type="button" class="btn">Show results</button></form><div id="results"></div></div>`,
-    "Velora / Shop",
-  );
+  <div id="chips"></div><div class="browse"><form id="filter-options" class="stack">${filters}<button class="under" type="reset">Clear all filters</button><button data-done type="button" class="btn">Show results</button></form><div id="results"></div></div></section>`;
 }
 export function bindShop() {
   const f = $("#filter-options");
@@ -225,6 +229,8 @@ export function bindShop() {
       (p) =>
         (!d.category || p.categorySlug === d.category) &&
         (!d.brand || p.brand === d.brand) &&
+        (!d.color || p.colors?.includes(d.color)) &&
+        (!d.size || p.sizes?.includes(d.size)) &&
         (!d.edit || p[d.edit]) &&
         (!d.stock || p.stock > 0) &&
         (!d.rating || rating(p) >= Number(d.rating)) &&
@@ -352,16 +358,19 @@ export function detail(p, quick = false) {
   <div class="info stack"><span class="kicker">${esc(p.brand || p.categoryName)}</span><h1>${esc(p.title)}</h1>${priceHTML(p)}
   <small>${p.stock > 0 ? "In stock" : "Out of stock"}${reviews.length ? ` · ★ ${rating(p).toFixed(1)} (${reviews.length})` : ""}</small>
   <p class="pre">${esc(p.description)}</p>${choices}
+  ${p.sizes?.length || p.sizeGuide ? '<button type="button" class="under" data-size-guide>Size guide</button>' : ""}
   <div class="row"><div class="quantity">${button("minus", "Decrease quantity", 'data-qty="-1"')}<input aria-label="Quantity" type="number" min="1" max="${Math.min(p.stock, 99)}" value="1" id="pd-qty" required>${button("plus", "Increase quantity", 'data-qty="1"')}</div>${heart(p)}</div>
   <div class="buy"><button class="btn" id="pd-add-btn" ${p.stock > 0 ? "" : "disabled"}>Add to bag ${icon("bag")}</button><button class="btn outline" data-buy ${p.stock > 0 ? "" : "disabled"}>Buy now</button></div>
   ${
     quick
       ? link(productURL(p), "View product details →", "under")
       : `
+    ${secure(p.videoUrl) ? `<video class="product-video" controls preload="none" src="${secure(p.videoUrl)}" aria-label="Product video"></video>` : ""}
     <details open><summary>Delivery & returns</summary><p>${esc(s.store.shippingPolicy || delivery())}</p>
     <p>${esc(s.store.returnPolicy || "Return terms have not yet been published.")}</p>
     <form id="pin" class="row"><input aria-label="Delivery PIN code" name="pin" placeholder="PIN code" inputmode="numeric" required pattern="[1-9][0-9]{5}"><button class="under">Check</button></form><output id="delivery"></output></details>
     <details><summary>Specifications</summary><p class="pre">${esc([p.categoryName, p.brand, p.specifications].filter(Boolean).join("\n")) || "No additional specifications."}</p></details>
+    ${p.care ? `<details><summary>Material & care</summary><p class="pre">${esc(p.care)}</p></details>` : ""}
     <details><summary>Customer reviews (${reviews.length})</summary>${reviews.map((r) => `<blockquote>★ ${Number(r.rating)} ${r.verified ? "· Verified buyer" : ""}<p>${esc(r.comment)}</p></blockquote>`).join("") || "<p>No published reviews yet.</p>"}${link("/orders", "Review a delivered purchase →", "under")}</details>`
   }
   </div></div>`;
@@ -380,6 +389,11 @@ export function quickView(p) {
 export async function catalogClick(b, add) {
   const box = b.closest(".detail"),
     d = b.dataset;
+  if ("heroSlide" in d) {
+    heroSlide = Number(d.heroSlide) === 1 ? 1 : 0;
+    renderHero(true);
+    return;
+  }
   if (d.quick) quickView(product(d.quick));
   if (d.quickAdd) {
     const p = product(d.quickAdd);
@@ -389,13 +403,20 @@ export async function catalogClick(b, add) {
   if (!box) return;
   const p = product(box.dataset.pid),
     qty = $("#pd-qty", box);
+  if ("sizeGuide" in d) {
+    modal("Size guide", `<p class="pre">${esc(p.sizeGuide || "Available sizes for this piece.")}</p>${p.sizes?.length ? `<div class="row">${p.sizes.map((v) => `<span class="chip">${esc(v)}</span>`).join("")}</div>` : ""}`);
+    return;
+  }
   if (d.thumb) $("#pd-main-img", box).src = d.thumb;
   if ("zoom" in d) {
     const returnToQuick = !!box.closest("dialog"),
       previous = location.href;
+    const images = p.images?.length ? p.images : ["/placeholder.svg"];
+    let index = Math.max(0, images.findIndex((u) => img(u) === $("#pd-main-img", box).getAttribute("src")));
     modal(
       p.title,
-      `<button class="enlarged" aria-label="Toggle zoom"><img src="${img($("#pd-main-img", box).getAttribute("src"))}" alt="${esc(p.title)}"></button>`,
+      `<div class="viewer"><button class="enlarged" aria-label="Toggle zoom"><img src="${img(images[index])}" alt="${esc(p.title)}"></button>
+      ${images.length > 1 ? '<div class="viewer-controls"><button data-view-step="-1">← Previous</button><span></span><button data-view-step="1">Next →</button></div>' : ""}</div>`,
       "full",
     );
     if (returnToQuick)
@@ -407,6 +428,20 @@ export async function catalogClick(b, add) {
         { once: true },
       );
     $(".enlarged").onclick = (e) => e.currentTarget.classList.toggle("zoomed");
+    const viewer = $(".viewer");
+    const update = () => {
+      $(".enlarged img", viewer).src = img(images[index]);
+      $(".enlarged", viewer).classList.remove("zoomed");
+      if ($(".viewer-controls span", viewer)) $(".viewer-controls span", viewer).textContent = (index + 1) + " / " + images.length;
+    };
+    viewer.onclick = (e) => {
+      const step = e.target.closest("[data-view-step]");
+      if (!step) return;
+      e.stopPropagation();
+      index = (index + Number(step.dataset.viewStep) + images.length) % images.length;
+      update();
+    };
+    update();
   }
   if (d.qty) qty.value = Math.min(+qty.max, Math.max(1, +qty.value + Number(d.qty)));
   if ("variant" in d) $$(".chip", b.parentNode).forEach((c) => c.setAttribute("aria-pressed", c === b));

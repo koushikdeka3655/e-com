@@ -138,12 +138,14 @@ function menus() {
     .filter((k) => secure(s.store[k]))
     .map((k) => link(s.store[k], k))
     .join("");
-  $("footer").innerHTML = `<div class="wrap">
+  $("footer").innerHTML = `<section class="newsletter-band"><div class="wrap">
+    <div><span class="kicker">The VELORA journal</span><h2>Velora letters</h2><p>Receive collection news by email.</p></div>
+    <form id="newsletter" class="row"><input type="email" required name="email" aria-label="Email for newsletter" placeholder="Email address" autocomplete="email">${button("arrow", "Subscribe").replace('type="button"', 'type="submit"')}</form>
+    </div></section><div class="wrap">
     <div class="footer-main"><div><a href="/" class="brand">VELORA</a><p>A considered edit for everyday living.</p><div class="row">${socials}</div></div>
     <div><h2>Shop</h2>${link("/shop", "All products")}${link("/shop?sort=new", "New arrivals")}${categoryLinks()}${link("/story", "Our story")}</div>
     <div><h2>Customer care</h2>${link("/account", "My Account")}${link("/track-order", "Track Order")}${link("/orders", "Order history")}${link("/support", "Contact & help")}${support()}</div>
-    <div><h2>Velora letters</h2><p>Receive collection news by email.</p>
-    <form id="newsletter" class="row"><input type="email" required name="email" aria-label="Email for newsletter" placeholder="Email address" autocomplete="email">${button("arrow", "Subscribe").replace('type="button"', 'type="submit"')}</form></div></div>
+    <div><h2>Information</h2>${link("/shipping", "Shipping")}${link("/returns", "Returns & refunds")}${link("/payments", "Payment methods")}</div></div>
     <div class="legal row"><span>© ${new Date().getFullYear()} VELORA</span>${[
       ["privacy", "Privacy"],
       ["terms", "Terms"],
@@ -186,7 +188,7 @@ const info = {
   payments: ["Payment methods", "payments"],
 };
 const titles = {
-  "/": "Timeless Essentials",
+  "/": "Elegance in Every Detail",
   "/shop": "Shop",
   "/story": "Our story",
   "/cart": "Shopping bag",
@@ -238,7 +240,7 @@ function meta(route, item, category) {
     url,
     description,
     type: item ? "product" : "website",
-    image: /^https:/.test(item?.images?.[0]) ? item.images[0] : location.origin + "/campaign.webp",
+    image: /^https:/.test(item?.images?.[0]) ? item.images[0] : location.origin + "/season-arcade.webp",
   }))
     set("meta", "property", "og:" + k, "content", v);
   const schema = $("#schema") || document.createElement("script");
@@ -299,6 +301,7 @@ async function render() {
   meta(route, item, category);
   counts();
   document.body.classList.toggle("studio", route.startsWith("/admin"));
+  document.body.classList.toggle("home-page", route === "/");
   if (route === "/") {
     if (!$("#home-sections")) mount.innerHTML = initialHero + '<div id="home-sections"></div>';
     if (!s.ready && !s.error) $("#home-sections").innerHTML = skeleton();
@@ -399,6 +402,7 @@ function routeChange() {
   panels();
   close();
   if (/^#\/(?![/\\])/.test(location.hash)) history.replaceState(null, "", location.hash.slice(1));
+  mount.innerHTML = skeleton();
   window.scrollTo({ top: 0, behavior: "instant" });
   mount.focus({ preventScroll: true });
   render();
@@ -415,6 +419,9 @@ window.addEventListener("hashchange", () => {
 });
 window.addEventListener("refreshview", render);
 window.addEventListener("bagchange", counts);
+const updateHeader = () => $(".site-header").classList.toggle("scrolled", window.scrollY > 24);
+window.addEventListener("scroll", updateHeader, { passive: true });
+updateHeader();
 window.addEventListener("unhandledrejection", (e) => toast(e.reason?.message || "Please try again."));
 document.addEventListener(
   "error",
@@ -455,6 +462,7 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const d = b.dataset;
   if ("close" in d) close();
+  else if ("panelClose" in d) panels();
   else if ("reload" in d) location.reload();
   else if (d.open) panels($("#" + d.open).hidden ? d.open : null);
   else if ("themeToggle" in d) {
