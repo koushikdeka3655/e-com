@@ -325,6 +325,7 @@ function orderView(o) {
   return section(
     location.search.includes("placed=1") ? "Order placed" : "Order details",
     `<div class="stack">
+    ${location.search.includes("placed=1") && o.paymentMethod === "COD" ? '<p role="status">Your cash on delivery order was placed successfully. Pay when it arrives.</p>' : ""}
     <div class="order-heading row">
       <p>Order ID · ${esc(id)} · ${time(o.createdAt)}</p>
       <strong id="payment-status" role="status">${esc(paymentLabel(o))}</strong>
