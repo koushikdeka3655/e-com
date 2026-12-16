@@ -52,6 +52,7 @@ const pages = {
   reviews: "Reviews",
   content: "Homepage",
   settings: "Store settings",
+  reset: "Reset website",
 };
 const statuses = ["Pending", ...stages, "Cancelled", "Refunded"];
 const tags = {
@@ -274,6 +275,65 @@ function bindSettings(content) {
       }
       await setDoc(doc(db, "settings", "store"), d, { merge: true });
       toast("Settings saved.");
+    });
+  };
+}
+
+// Reset only the storefront catalog and homepage. Order, customer, payment and
+// delivery records remain untouched. Archived listings can be restored in Studio.
+const homepageDefaults = {
+  heroTitle: "",
+  heroSubtitle: "",
+  heroImage: "",
+  bannerText: "",
+  bannerImage: "",
+  announcement: "",
+  story: "",
+  hiddenSections: [],
+};
+function resetWebsite() {
+  const uid = s.user?.uid;
+  modal(
+    "Reset website?",
+    `<form id="reset-website" class="stack">
+      <p>This removes all active products and categories from the storefront by archiving them, and restores the homepage content to its defaults.</p>
+      <p>Orders, customers, payments and store settings stay unchanged. You can restore archived listings in Studio.</p>
+      <div class="delete-actions"><button type="button" class="btn outline" data-close>Cancel</button>
+      <button type="submit" class="btn">Reset website</button></div></form>`,
+  );
+  const form = $("#reset-website"), dialog = $("#overlay");
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    busy(form, async () => {
+      const authorized = () => uid && s.user?.uid === uid && s.profile?.role === "admin";
+      if (!authorized()) throw Error("Administrator access required.");
+      const cancel = $("[data-close]", form), dismiss = $(".dialog-head [data-close]", dialog);
+      cancel.disabled = true;
+      if (dismiss) dismiss.disabled = true;
+      dialog.oncancel = (e) => e.preventDefault();
+      try {
+        const groups = ["products", "categories"];
+        const snapshots = await Promise.all(groups.map((group) => getDocs(collection(db, group))));
+        const listings = snapshots.flatMap((snap, i) =>
+          snap.docs.filter((row) => !row.data().archived).map((row) => doc(db, groups[i], row.id)),
+        );
+        for (let i = 0; i < listings.length; i += 400) {
+          if (!authorized()) throw Error("Administrator access required.");
+          const batch = writeBatch(db);
+          listings.slice(i, i + 400).forEach((ref) => batch.update(ref, { archived: true }));
+          await batch.commit();
+        }
+        if (!authorized()) throw Error("Administrator access required.");
+        await setDoc(doc(db, "settings", "store"), homepageDefaults, { merge: true });
+      } catch (error) {
+        throw Error("Reset could not finish. Some listings may already be archived. Check the catalog and retry.");
+      } finally {
+        cancel.disabled = false;
+        if (dismiss) dismiss.disabled = false;
+        dialog.oncancel = null;
+      }
+      if (form.isConnected) close();
+      toast("Website reset complete. Orders and customers were kept.");
     });
   };
 }
@@ -739,6 +799,10 @@ export async function admin(route) {
         $("#overview").innerHTML = overview(orders, users);
         $("#report").onclick = () => report(orders);
       });
+  } else if (page === "reset") {
+    body = `<p>Reset the storefront catalog and homepage. Orders and customers will be kept.</p>
+      <button type="button" class="btn" id="reset-website-open">Reset website</button>`;
+    bind = () => { $("#reset-website-open").onclick = resetWebsite; };
   } else if (form) {
     body = settings(page === "content");
     bind = () => bindSettings(page === "content");
