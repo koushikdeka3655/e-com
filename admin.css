@@ -203,6 +203,16 @@
 .studio .admin .table-wrap { border-radius: 8px; }
 .studio .admin td { overflow-wrap: anywhere; }
 .studio .admin .under { min-height: 44px; }
+.super-console .super-console-intro {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: clamp(18px, 3vw, 32px);
+}
+.super-console-intro .btn { display: inline-flex; margin-top: 8px; }
+.super-console .admin-sidebar .admin-nav-link.active,
+.workspace-return { border-color: var(--line); }
+.workspace-return { margin-top: 12px; border-top: 1px solid var(--line); }
 @media (max-width: 900px) {
   .studio .admin-sidebar { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); overflow: visible; gap: 4px; padding-bottom: 12px; }
   .studio .studio-nav-toggle { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }

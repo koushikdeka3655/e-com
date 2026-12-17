@@ -756,3 +756,24 @@ test("restricted admin cannot open other sections", async ({page}) => {
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent("navigate",{detail:"/admin/admins"})));
   await expect(page.getByText("Your account does not have permission to view this page.")).toBeVisible();
 });
+
+test("Super Admin console separates store operations on desktop and mobile", async ({page}) => {
+  await start(page, 390, "super_admin");
+  await page.goto("/admin");
+  await expect(page.getByRole("heading", {name:"Super Admin Overview"})).toBeVisible();
+  await expect(page.locator(".super-console .admin-sidebar a")).toHaveCount(3);
+  await expect(page.locator('.admin-sidebar a[href*="/products"]')).toHaveCount(0);
+  await expect(page.locator("[data-delete-order]")).toHaveCount(0);
+  await page.getByRole("link", {name:/Open store workspace/}).click();
+  await expect(page.locator(".store-workspace")).toBeVisible();
+  await openStudioMenu(page);
+  await page.locator('.admin-sidebar a[href="/admin/store/products"]').click();
+  await expect(page.getByRole("heading", {name:"Products",exact:true})).toBeVisible();
+  await expect(page.locator('.admin-sidebar a[href="/admin/admins"]')).toHaveCount(0);
+  await openStudioMenu(page);
+  await page.getByRole("link", {name:/Super Admin console/}).click();
+  await expect(page.getByRole("heading", {name:"Super Admin Overview"})).toBeVisible();
+  await page.setViewportSize({width:1280,height:820});
+  await expect(page.locator(".super-console .admin-sidebar a")).toHaveCount(3);
+  await fits(page, "Super Admin console");
+});

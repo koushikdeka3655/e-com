@@ -3,10 +3,13 @@
 ## Secure Super Admin Studio
 
 Studio is available at `/admin`. Verified Firebase email accounts with an active
-`admin` or `super_admin` profile can enter. Super administrators manage staff
-permissions and review the audit log. Other administrators see only their assigned
-sections. Existing `admin` profiles without a permissions array retain operational
-access until a super administrator assigns permissions.
+`admin` or `super_admin` profile can enter. Super administrators see a separate
+owner console with read-only metrics, staff management and the audit log.
+**Open store workspace** opens operational tools at `/admin/store`. The console
+does not display the store operations menu. Regular administrators see their
+assigned store sections at `/admin` and cannot access the owner console's staff
+or audit pages. Existing `admin` profiles without a permissions array retain
+operational access until a super administrator assigns permissions.
 
 Studio includes sales metrics, recent orders, low-stock alerts, CSV export,
 products and images, variants, categories, curated collections, coupons, order
@@ -25,10 +28,9 @@ funds automatically.
    The new rules disable direct privileged browser writes. Deploy the matching
    application and rules together during a maintenance window.
 2. In Google Cloud IAM, give the server service account **Cloud Datastore User**
-   and Firebase Authentication permissions to get, create, update and revoke users.
-   Use a narrowly scoped custom role where available or Firebase Authentication
-   Admin. The old Datastore-only role is insufficient for staff management and
-   token revocation checks.
+   and a custom role containing `firebaseauth.users.get`,
+   `firebaseauth.users.create` and `firebaseauth.users.update`. These permissions
+   support staff creation, account access changes and token revocation checks.
 3. In Vercel **Settings → Environment Variables**, add
    `FIREBASE_SERVICE_ACCOUNT` as a sensitive server variable containing the
    complete service-account JSON. Set `SITE_URL` to the production HTTPS origin.

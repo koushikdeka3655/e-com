@@ -35,6 +35,7 @@ import { can, isStaff } from "./admin-permissions.js";
 import { dashboardView, staffView, bindStaff, auditView, customerDetails, customerAccess } from "./studio-extra.js";
 import { fields, stages } from "./commerce.js";
 import { campaignPage, bindCampaigns } from "./newsletter-admin.js";
+import { storePath, studioRoute } from "./studio-routes.js";
 import "./admin.css";
 
 const pages = {
@@ -54,6 +55,7 @@ const pages = {
   reset: "Reset website",
   admins: "Admin accounts",
   audit: "Audit log",
+  super: "Super Admin Overview",
 };
 const pagePermission = { overview:"dashboard", products:"products", categories:"categories", collections:"collections", orders:"orders",
   payments:"payments", customers:"customers", newsletter:"newsletter", campaigns:"campaigns", coupons:"coupons",
@@ -835,17 +837,29 @@ function watchNewsletter() {
 }
 export async function admin(route) {
   if (!isStaff(s.profile)) throw Error("Access restricted.");
-  const page = route.split("/")[2] || Object.keys(pages).find(allowedPage) || "overview";
+  const destination = studioRoute(route, s.profile.role);
+  if (!destination) return { html: '<section class="empty"><h2>Access restricted</h2><p>Your account does not have permission to view this page.</p></section>' };
+  let { page, area } = destination;
+  if (s.profile.role === "admin" && /^\/admin\/?$/.test(route) && !allowedPage("overview"))
+    page = Object.keys(pages).find(k => !["super", "admins", "audit"].includes(k) && allowedPage(k)) || "overview";
   if (!Object.hasOwn(pages, page)) return { html: empty("Page unavailable") };
-  if (!allowedPage(page)) return studioShell(page, '<p role="alert">Your account does not have permission to view this page.</p>');
+  if (page !== "super" && !allowedPage(page))
+    return studioShell(page, '<p role="alert">Your account does not have permission to view this page.</p>', null, area);
   const group = page === "customers" ? "users" : page === "payments" ? "orders" : page,
     form = ["settings", "content"].includes(page);
   let body,
     data = [],
     bind;
-  if (page === "overview") {
+  if (page === "super") {
+    const dashboard = await call("adminDashboard");
+    body = `<div class="super-console-intro"><span class="kicker">Owner console</span>
+      <p>Monitor the store and manage administrator access and audit records.</p>
+      ${link(storePath("overview", s.profile.role), "Open store workspace →", "btn")}</div>
+      <div class="stack">${dashboardView(dashboard, { readOnly: true })}</div>`;
+  } else if (page === "overview") {
     let dashboard = await call("adminDashboard");
-    body = `<div id="overview" class="stack">${dashboardView(dashboard)}</div>`;
+    const view = d => dashboardView(d, { manageOrders: can(s.profile, "orders") });
+    body = `<div id="overview" class="stack">${view(dashboard)}</div>`;
     bind = () => {
       const target = $("#overview");
       target.onclick = async event => {
@@ -862,7 +876,7 @@ export async function admin(route) {
           const n = ++request;
           try {
             const next = await call("adminDashboard");
-            if (target.isConnected && n === request) { dashboard = next; target.innerHTML = dashboardView(next); }
+            if (target.isConnected && n === request) { dashboard = next; target.innerHTML = view(next); }
           } catch { if (target.isConnected) toast("Dashboard updates are temporarily unavailable."); }
         }, () => {}));
       }
@@ -878,8 +892,8 @@ export async function admin(route) {
     bind = bindCampaigns;
   } else if (page === "newsletter") {
     body = `<p>View email addresses subscribed to VELORA Letters.</p>
-      ${link("/admin/campaigns", "Write and send offer emails →", "under")}
-      ${link("/admin/campaigns?connect=gmail", "Connect Gmail →", "under")}
+      ${link(storePath("campaigns", s.profile.role), "Write and send offer emails →", "under")}
+      ${link(storePath("campaigns", s.profile.role) + "?connect=gmail", "Connect Gmail →", "under")}
       ${input("letterSearch", "Search email", "", 'id="letter-search" placeholder="Search subscribers"', "search")}
       <div id="letter-records" aria-live="polite"><p role="status">Loading subscribers…</p></div>`;
     bind = watchNewsletter;
@@ -1004,25 +1018,25 @@ export async function admin(route) {
       else draw();
     };
   }
-  return studioShell(page,body,bind);
+  return studioShell(page,body,bind,area);
 }
-function studioShell(page,body,bind) {
+function studioShell(page,body,bind,area = "store") {
+  const superAdmin = s.profile.role === "super_admin";
+  const navPages = area === "console" ? ["super", "admins", "audit"] :
+    Object.keys(pages).filter(k => !["super", "admins", "audit"].includes(k) && allowedPage(k));
   return {
-    html: `<section class="wrap block admin"><nav class="admin-sidebar" aria-label="Management">
+    html: `<section class="wrap block admin ${area === "console" ? "super-console" : "store-workspace"}"><nav class="admin-sidebar" aria-label="${area === "console" ? "Super Admin console" : "Store workspace"}">
       <button type="button" class="studio-nav-toggle" aria-expanded="false" aria-controls="studio-links">${icon("menu")} Studio menu</button>
-      <div class="studio-nav-links" id="studio-links">${Object.entries(
-      pages,
-    )
-      .filter(([k]) => allowedPage(k))
-      .map(([k, t]) =>
+      <div class="studio-nav-links" id="studio-links">${navPages
+      .map(k =>
         link(
-          k === "overview" ? "/admin" : "/admin/" + k,
-          t,
+          area === "console" ? (k === "super" ? "/admin" : "/admin/" + k) : storePath(k, s.profile.role),
+          pages[k],
           "admin-nav-link " + (k === page ? "active" : ""),
         ),
       )
-      .join("")}</div></nav>
-    <div class="stack"><span class="kicker">Velora / Studio</span><h1>${pages[page]}</h1>${body}</div></section>`,
+      .join("")}${superAdmin && area === "store" ? link("/admin", "← Super Admin console", "admin-nav-link workspace-return") : ""}</div></nav>
+    <div class="stack"><span class="kicker">Velora / ${area === "console" ? "Super Admin" : "Store workspace"}</span><h1>${pages[page]}</h1>${body}</div></section>`,
     bind: () => {
       const toggle = $(".studio-nav-toggle"), nav = $(".admin-sidebar");
       toggle.onclick = () => {

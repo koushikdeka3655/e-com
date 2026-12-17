@@ -1,20 +1,24 @@
 import { $, s, esc, money, time, link, modal, close, busy, toast, refresh } from './ui.js';
 import { call } from './firebase.js';
 import { permissions } from './admin-permissions.js';
+import { storePath } from './studio-routes.js';
 
 const btn = (attr, id, label) => `<button type="button" class="under" ${attr}="${esc(id)}">${esc(label)}</button>`;
 const table = (heads, rows) => `<div class="table-wrap"><table><thead><tr>${heads.map(h=>`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((v,i)=>`<td data-label="${esc(heads[i])}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table>${rows.length ? '' : '<p class="panel-box">No records yet.</p>'}</div>`;
 
-export function dashboardView(d) {
+export function dashboardView(d, { readOnly = false, manageOrders = true } = {}) {
   const stats = [['Revenue',money(d.revenue)],['Orders',d.orders],['Customers',d.customers],['Products',d.products]];
   const max = Math.max(1,...d.months.map(m=>m.total));
   return `<div class="metrics">${stats.map(([k,v])=>`<div class="panel-box"><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>
-    <div class="between"><h2>Sales performance</h2>${d.recent.length ? '<button id="export-sales" class="btn outline">Export CSV</button>' : ''}</div>
+    <div class="between"><h2>Sales performance</h2>${!readOnly && manageOrders && d.recent.length ? '<button id="export-sales" class="btn outline">Export CSV</button>' : ''}</div>
     <p class="muted">Verified payments and collected COD, excluding cancelled and refunded orders.</p>
     <div class="chart">${d.months.map(m=>`<div>${esc(m.label)}<progress aria-label="${esc(m.label)}" max="${max}" value="${m.total}"></progress>${money(m.total)}</div>`).join('')}</div>
     <h2>Low stock · 5 or fewer</h2>${table(['Product','Units'],d.lowStock.map(p=>[esc(p.title),Number(p.stock)]))}
     <h2>Best sellers</h2>${table(['Product','Units sold'],(d.bestSellers || []).map(p=>[esc(p.title),Number(p.count)]))}
-    <h2>Recent orders</h2>${table(['Order','Date','Total','Status'],d.recent.map(o=>[`<div class="order-id-actions">${link('/admin/orders?q='+encodeURIComponent(o.id),o.id,'under')} ${btn('data-delete-order',o.id,'Delete')}</div>`,time(o.createdAt),money(o.totalAmount),esc(o.status)]))}`;
+    <h2>Recent orders</h2>${table(['Order','Date','Total','Status'],d.recent.map(o=>[
+      readOnly || !manageOrders ? esc(o.id) :
+        `<div class="order-id-actions">${link(storePath("orders",s.profile?.role)+'?q='+encodeURIComponent(o.id),o.id,'under')} ${btn('data-delete-order',o.id,'Delete')}</div>`,
+      time(o.createdAt),money(o.totalAmount),esc(o.status)]))}`;
 }
 
 export function staffView(staff) {

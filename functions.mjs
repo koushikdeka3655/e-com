@@ -349,8 +349,13 @@ async function storeAction(d, token, ip) {
     throw new HttpsError("permission-denied", "Verify your administrator email before using Studio.");
   if (uid && (await ref("users", uid).get()).data()?.archived)
     throw new HttpsError("permission-denied", "Account access is disabled.");
-  if (adminActions.has(d.action))
-    return await adminAction(d, uid, { db, ref, stamp, auth });
+  if (adminActions.has(d.action)) {
+    const result = await adminAction(d, uid, { db, ref, stamp, auth });
+    if (["adminDashboard","adminExport","adminCustomers","adminCustomerHistory","adminListStaff","adminAudit"].includes(d.action))
+      await db.collection("_adminAudit").add({ actor: uid, action: d.action,
+        target: d.action === "adminCustomerHistory" && validId(d.id) ? d.id : "studio", createdAt: stamp() });
+    return result;
+  }
   if (newsletterActions.has(d.action)) {
     if (d.action === "unsubscribe") await limit("unsubscribe:" + ip, 30);
     else {
@@ -358,6 +363,9 @@ async function storeAction(d, token, ip) {
       requirePermission(profile, "campaigns");
       await limit(uid + ":" + d.action,
         d.action === "newsletterStep" ? 120 : ["newsletterTest", "newsletterConnect", "newsletterDisconnect"].includes(d.action) ? 3 : 30);
+      if (["newsletterStatus","newsletterList","newsletterDraft","newsletterTest"].includes(d.action))
+        await db.collection("_adminAudit").add({ actor: uid, action: d.action + ".request",
+          target: "newsletter", createdAt: stamp() });
     }
     const result = await newsletterAction(d.action, d, {
       db, ref, stamp, secret: configuration()?.privateKey || "demo-velora-newsletter-test",

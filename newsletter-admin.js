@@ -1,5 +1,6 @@
-import { $, esc, modal, close, toast, link } from "./ui.js";
+import { $, s, esc, modal, close, toast, link } from "./ui.js";
 import { call } from "./firebase.js";
+import { storePath } from "./studio-routes.js";
 
 export function campaignPage() {
   return `<div class="stack" id="campaign-manager">
@@ -32,7 +33,7 @@ export function campaignPage() {
       </div>
       <p id="campaign-message" role="status" aria-live="polite"></p>
     </form>
-    `+ link("/admin/newsletter", "View subscribers →", "under") + `
+    `+ link(storePath("newsletter", s.profile?.role), "View subscribers →", "under") + `
   </div>`;
 }
 export function bindCampaigns() {

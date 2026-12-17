@@ -286,6 +286,7 @@ try {
   await b.invoke({action:"adminCustomerAccess",id:a.uid,archived:false,confirm:true});
   assert.equal((await adminAuth().getUser(a.uid)).disabled,false);
   assert.ok((await b.invoke({action:"adminAudit"})).some(e=>e.action==="admin.permissions"));
+  assert.ok((await b.invoke({action:"adminAudit"})).some(e=>e.action==="adminListStaff" && e.actor===b.uid));
   console.log("PASS super admin grants, scoped permissions, customer access and audit");
 } finally {
   await Promise.all(apps.map(deleteApp));
