@@ -34,7 +34,7 @@ const pid = crypto.randomUUID();
 async function session(role, dest) {
   const email = crypto.randomUUID() + "@example.test";
   const password = crypto.randomUUID();
-  const { uid } = await getAuth(app).createUser({ email, password, emailVerified: role === "admin" });
+  const { uid } = await getAuth(app).createUser({ email, password, emailVerified: role !== "customer" });
   await db.doc("users/" + uid).set({ name: "Test User", role, email, uid, addresses: [] });
   if (role === "customer") await db.doc("carts/" + uid).set({ items: [{ productId: pid, qty: 1 }] });
   const page = await browser.newPage({ viewport: { width: role === "customer" ? 390 : 1280, height: 820 } });
@@ -146,6 +146,21 @@ try {
   await studio.click("#collect button[type=submit]");
   await expect(state).toHaveText("Paid", { timeout: 15000 });
   console.log("PASS COD checkout, admin delivery and real-time customer collection confirmation");
+  await shop.close(); await studio.close();
+  const superPage=await session("super_admin","/admin");
+  const errors=[];
+  superPage.on("pageerror",e=>errors.push(e.message));
+  for(const path of ["/admin","/admin/store/analytics","/admin/store/products","/admin/store/inventory",
+    "/admin/store/orders","/admin/store/returns","/admin/store/customers","/admin/store/coupons",
+    "/admin/store/cms","/admin/store/media","/admin/store/finance","/admin/store/reports",
+    "/admin/store/notifications","/admin/roles","/admin/security","/admin/admins","/admin/audit"]) {
+    await superPage.goto("http://127.0.0.1:5198"+path);
+    await expect(superPage.locator(".premium-studio h1")).toBeVisible({timeout:20000});
+    expect(errors, path).toEqual([]);
+  }
+  await superPage.close();
+  console.log("PASS Super Admin browser navigation across 17 dashboard modules");
+
 } finally {
   if (tempDir) {
     await unlink(join(tempDir,"mobile.jpg")).catch(()=>{});
