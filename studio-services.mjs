@@ -1,3 +1,4 @@
+import { exportPage } from './studio-backup.mjs';
 import { randomUUID } from 'node:crypto';
 import { HttpsError } from './api-errors.mjs';
 import { check, validId } from './commerce.js';
@@ -12,8 +13,9 @@ const list = async (query, max=10000) => {
   check(s.size <= max,'Too many records for this report. Narrow the scope or use a database export.');
   return s.docs.map(row);
 };
-export const studioActions = new Set(['studioSecurity','studioRevokeSessions','studioOrderNotes','studioAddOrderNote','studioProductExport','studioBulkProducts','studioSearch','studioAnalytics','studioInventory','studioAdjustStock','studioStockHistory','studioRoles','studioSaveRole','studioDeleteRole','studioNotifications','studioReadNotification','studioNotificationPrefs']);
+export const studioActions = new Set(['studioBackupPage','studioSecurity','studioRevokeSessions','studioOrderNotes','studioAddOrderNote','studioProductExport','studioBulkProducts','studioSearch','studioAnalytics','studioInventory','studioAdjustStock','studioStockHistory','studioRoles','studioSaveRole','studioDeleteRole','studioNotifications','studioReadNotification','studioNotificationPrefs']);
 export async function studioAction(d, uid, {db,ref,stamp,auth}) {
+  if(d.action==='studioBackupPage') return exportPage(d,uid,{db,ref,stamp});
   const profile = (await ref('users',uid).get()).data();
   const permission = (p,op='view')=>requirePermission(profile,p,op);
   const transaction = async (action,target,fn) => db.runTransaction(async tx=>{

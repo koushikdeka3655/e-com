@@ -400,7 +400,7 @@ async function storeAction(d, token, ip) {
   }
   if (studioActions.has(d.action)) {
     if (!uid) throw new HttpsError("unauthenticated", "Sign in to continue.");
-    await limit(uid + ":" + d.action, 60);
+    await limit(uid + ":" + d.action, d.action === "studioBackupPage" ? 240 : 60);
     const result = await studioAction(d, uid, { db, ref, stamp, auth });
     if (["studioSecurity","studioOrderNotes","studioProductExport","studioStockHistory","studioRoles"].includes(d.action))
       await db.collection("_adminAudit").add({ actor: uid, action: d.action,

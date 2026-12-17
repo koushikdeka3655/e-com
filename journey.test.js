@@ -153,13 +153,17 @@ try {
   for(const path of ["/admin","/admin/store/analytics","/admin/store/products","/admin/store/inventory",
     "/admin/store/orders","/admin/store/returns","/admin/store/customers","/admin/store/coupons",
     "/admin/store/cms","/admin/store/media","/admin/store/finance","/admin/store/reports",
-    "/admin/store/notifications","/admin/roles","/admin/security","/admin/admins","/admin/audit"]) {
+    "/admin/store/notifications","/admin/roles","/admin/security","/admin/admins","/admin/audit","/admin/backup"]) {
     await superPage.goto("http://127.0.0.1:5198"+path);
     await expect(superPage.locator(".premium-studio h1")).toBeVisible({timeout:20000});
     expect(errors, path).toEqual([]);
   }
+  superPage.on("dialog",dialog=>dialog.accept());
+  const [download]=await Promise.all([superPage.waitForEvent("download"),superPage.click("#backup-form button")]);
+  expect(download.suggestedFilename()).toMatch(/^velora-products-.*\.json$/);
+  await expect(superPage.locator("#backup-status")).toContainText("Export complete");
   await superPage.close();
-  console.log("PASS Super Admin browser navigation across 17 dashboard modules");
+  console.log("PASS Super Admin browser navigation across 18 dashboard modules");
 
 } finally {
   if (tempDir) {

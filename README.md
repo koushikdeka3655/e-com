@@ -56,6 +56,27 @@ The notification center polls every minute while visible. CSV imports accept
 up to 100 rows and require an explicit preview and confirmation. Back up
 Firestore before deploying or making bulk changes.
 
+### Backup and recovery
+
+**Database Backup & Export** is restricted to super administrators. Download
+each business collection as numbered JSON batches and keep the files encrypted
+in approved storage. The export excludes authentication identities, payment
+screenshots, mail credentials and other secrets. It is not an atomic snapshot.
+Records modified during export may reflect different points in time.
+
+For a full Firestore recovery plan, use Google Cloud's managed Firestore export
+to an approved Cloud Storage bucket with the required IAM and billing enabled.
+For example, after reviewing the project and destination:
+
+```powershell
+gcloud firestore export gs://APPROVED_BUCKET/velora-backup --project=e-com-198fb
+```
+
+Back up Firebase Authentication separately using an authorized secure process.
+Test restoration into a separate database or project before any production
+restore. Never import over production data without explicit approval.
+No managed export, billing change or restore is performed by the dashboard.
+
 ### Deployment and first super administrator
 
 1. Back up Firestore and review the updated `firestore.rules`. Publish them in

@@ -322,6 +322,20 @@ try {
     data:{title:"Bulk title",categorySlug,price:120,stock:6}}]});
   assert.equal((await db.doc("products/"+product.id).get()).data().stock,6);
   console.log("PASS private drafts, cost isolation, granular roles, inventory, analytics and bulk import");
+  await assert.rejects(a.invoke({action:"studioBackupPage",collection:"products",confirm:true}),{code:"PERMISSION_DENIED"});
+  await assert.rejects(b.invoke({action:"studioBackupPage",collection:"_mailConfig",confirm:true}));
+  {
+  const batch=db.batch();
+  for(let i=0;i<52;i++) batch.set(db.doc("_studioMedia/export-test-"+String(i).padStart(2,"0")),{name:"Test "+i});
+  await batch.commit();
+  const first=await b.invoke({action:"studioBackupPage",collection:"_studioMedia",confirm:true});
+  assert.ok(first.next && first.rows.length===50);
+  const second=await b.invoke({action:"studioBackupPage",collection:"_studioMedia",cursor:first.next,cutoff:first.cutoff,confirm:true});
+  assert.equal(second.next,null);
+  assert.equal(new Set([...first.rows,...second.rows].map(x=>x.id)).size,52);
+  console.log("PASS super-admin-only paginated business export and secret exclusion");
+  }
+
   await db.doc("settings/store").set({gstin:"27ABCDE1234F1Z5",businessState:"Maharashtra",businessAddress:"Test business address",storeName:"VELORA"},{merge:true});
   const inv=await b.invoke({action:"studioInvoiceIssue",id:order.id,placeOfSupply:"Maharashtra",hsns:["6109"],confirm:true});
   assert.ok(inv.number.startsWith("VL/"));

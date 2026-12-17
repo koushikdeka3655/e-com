@@ -1,3 +1,4 @@
+import { backupPage } from "./studio-backup.js";
 import {
   s,
   $,
@@ -66,13 +67,13 @@ const pages = {
   admins: "Admin accounts",
   audit: "Audit log",
   super: "Super Admin Overview",
-  security: "Security", cms: "Website Editor", media: "Media Library", finance: "Transactions", reports: "Reports", returns: "Returns & Refunds", analytics: "Analytics", inventory: "Inventory", notifications: "Notifications", roles: "Roles & Permissions",
+  backup: "Database Backup & Export", security: "Security", cms: "Website Editor", media: "Media Library", finance: "Transactions", reports: "Reports", returns: "Returns & Refunds", analytics: "Analytics", inventory: "Inventory", notifications: "Notifications", roles: "Roles & Permissions",
 };
 const pagePermission = { overview:"dashboard", products:"products", categories:"categories", collections:"collections", orders:"orders",
   payments:"payments", customers:"customers", newsletter:"newsletter", campaigns:"campaigns", coupons:"coupons",
   reviews:"reviews", content:"content", settings:"settings", reset:"content",
   cms:"content",media:"media",finance:"finance",reports:"reports",returns:"returns",analytics:"dashboard",inventory:"inventory",notifications:"notifications" };
-const allowedPage = page => ["admins","audit","roles","security"].includes(page) ? s.profile?.role === "super_admin" && isStaff(s.profile)
+const allowedPage = page => ["admins","audit","roles","security","backup"].includes(page) ? s.profile?.role === "super_admin" && isStaff(s.profile)
   : can(s.profile,pagePermission[page]) && (page !== "reports" || can(s.profile,"finance")) && (page !== "reset" || (can(s.profile,"products") && can(s.profile,"categories") && can(s.profile,"collections")));
 const write = (group, operation, id, data, extra = {}) => call("adminWrite", {group,operation,id,data,...extra});
 const statuses = ["Pending", ...stages, "Cancelled", "Refunded"];
@@ -915,6 +916,7 @@ export async function admin(route) {
   if (page === "super" || page === "analytics") {
     const result = await analyticsPage(s.profile.role);
     body = result.body; bind = result.bind;
+  } else if (page === "backup") { const result=backupPage(); body=result.body; bind=result.bind;
   } else if (page === "cms" || page === "media") {
     const result=await (page === "cms" ? cmsPage(s.profile) : mediaPage(s.profile)); body=result.body; bind=result.bind;
   } else if (page === "finance" || page === "reports") {
@@ -1144,9 +1146,9 @@ function studioShell(page,body,bind,area = "store") {
     ["Marketing", [["coupons","Coupons & Discounts"],["campaigns","Offers & Promotions"],["reviews","Reviews & Ratings"],["notifications","Notifications"],["newsletter","Subscribers"]]],
     ["Website management", [["cms","Website Editor"],["content","Homepage & SEO"],["media","Media Library"],["settings","Store Settings"]]],
     ["Finance", [["finance","Transactions"],["reports","Reports"]]],
-    ["Administration", [["admins","Admin Users"],["roles","Roles & Permissions"],["security","Security"],["reset","Reset Website"]]]
+    ["Administration", [["admins","Admin Users"],["roles","Roles & Permissions"],["security","Security"],["backup","Database Backup & Export"],["reset","Reset Website"]]]
   ];
-  const pathFor = k => k === "super" ? "/admin" : ["admins","audit","roles","security"].includes(k) ? "/admin/"+k : storePath(k,role);
+  const pathFor = k => k === "super" ? "/admin" : ["admins","audit","roles","security","backup"].includes(k) ? "/admin/"+k : storePath(k,role);
   const visible = k => k === "super" ? superAdmin : allowedPage(k);
   const nav = groups.map(([label,items])=>{
     const links=items.filter(([k])=>visible(k));
