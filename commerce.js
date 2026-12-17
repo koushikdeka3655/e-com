@@ -2,6 +2,8 @@
 import { variantFor } from "./stock.js";
 export const stages = ["Confirmed", "Processing", "Packed", "Shipped", "Out for delivery", "Delivered"];
 export const fields = ["fullName", "phone", "street", "city", "state", "pincode"];
+export const defaultStoreId = 'velora';
+export const productStore = product => product?.storeId || defaultStoreId;
 export function check(ok, message) {
   if (!ok) throw new RangeError(message);
 }

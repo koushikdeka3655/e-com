@@ -34,7 +34,7 @@ import {
 } from "./firebase.js";
 import { can, isStaff } from "./admin-permissions.js";
 import { dashboardView, staffView, bindStaff, auditView, customerDetails, customerAccess } from "./studio-extra.js";
-import { fields, stages } from "./commerce.js";
+import { fields, stages, defaultStoreId, productStore } from "./commerce.js";
 import { campaignPage, bindCampaigns } from "./newsletter-admin.js";
 import { securityPage } from "./studio-auth.js";
 import { showInvoice, issueInvoice } from "./studio-invoice.js";
@@ -52,6 +52,7 @@ import "./admin.css";
 const pages = {
   overview: "Overview",
   products: "Products",
+  stores: "Store Names",
   categories: "Categories",
   collections: "Collections",
   orders: "Orders",
@@ -73,7 +74,8 @@ const pagePermission = { overview:"dashboard", products:"products", categories:"
   payments:"payments", customers:"customers", newsletter:"newsletter", campaigns:"campaigns", coupons:"coupons",
   reviews:"reviews", content:"content", settings:"settings", reset:"content",
   cms:"content",media:"media",finance:"finance",reports:"reports",returns:"returns",analytics:"dashboard",inventory:"inventory",notifications:"notifications" };
-const allowedPage = page => ["admins","audit","roles","security","backup"].includes(page) ? s.profile?.role === "super_admin" && isStaff(s.profile)
+const superAdmin = () => s.profile?.role === "super_admin" && isStaff(s.profile);
+const allowedPage = page => ["admins","audit","roles","security","backup","stores"].includes(page) ? superAdmin()
   : can(s.profile,pagePermission[page]) && (page !== "reports" || can(s.profile,"finance")) && (page !== "reset" || (can(s.profile,"products") && can(s.profile,"categories") && can(s.profile,"collections")));
 const write = (group, operation, id, data, extra = {}) => call("adminWrite", {group,operation,id,data,...extra});
 const statuses = ["Pending", ...stages, "Cancelled", "Refunded"];
@@ -343,7 +345,12 @@ async function checkImageLink(value) {
     image.src = url.href;
   });
 }
-async function editor(type, x = {}, draft = null) {
+async function editor(type, x = {}, draft = null, selectedStore = defaultStoreId) {
+  let stores = [];
+  if (type === "products" && superAdmin()) {
+    try { stores = await call("adminListStores"); }
+    catch (e) { toast(e.message); return; }
+  }
   if (type === "products" && x.id && !draft && !Object.hasOwn(x,"costPrice")) {
     try { x={...x,...await call("adminProductCost",{id:x.id})}; }
     catch(e) { toast(e.message); return; }
@@ -358,7 +365,9 @@ async function editor(type, x = {}, draft = null) {
     `<form id="prod-form" class="stack">${
       isProduct
         ? `
-    ${input("title", "Title", x.title, "required maxlength=150")}<div class="fields">${input("brand", "Brand", x.brand)}
+    ${input("title", "Title", x.title, "required maxlength=150")}<div class="fields">
+    ${superAdmin() ? select("storeId", "Store Name", stores.map(t=>[t.id,t.name]), x.storeId || (x.id ? defaultStoreId : selectedStore), "required") : ""}
+    ${input("brand", "Brand", x.brand)}
     ${select(
       "categorySlug",
       "Category",
@@ -435,6 +444,7 @@ async function editor(type, x = {}, draft = null) {
             sizeGuide: d.sizeGuide,
             videoUrl: d.videoUrl.trim(),
           };
+          if (superAdmin()) data.storeId=d.storeId;
           data.slug = x.slug || slug(data.title) + "-" + crypto.randomUUID().slice(0, 6);
           for (const k of ["price", "discountPercent", "stock"]) data[k] = Number(d[k]);
           for (const k of ["variants", "sizes", "colors"]) data[k] = list(d[k]);
@@ -473,6 +483,19 @@ async function editor(type, x = {}, draft = null) {
       close();
       refresh();
       toast("Saved.");
+    });
+  };
+}
+function storeEditor(store = {}) {
+  modal(store.id ? "Edit store name" : "Create store", `<form id="store-form" class="stack">
+    ${input("name", "Store Name", store.name, 'required minlength="2" maxlength="100"')}
+    ${submit}</form>`);
+  const form = $("#store-form");
+  form.onsubmit = event => {
+    event.preventDefault();
+    busy(form, async d => {
+      await call("adminStoreWrite", {id:store.id, name:d.name.trim()});
+      close(); toast("Store saved."); refresh();
     });
   };
 }
@@ -775,13 +798,14 @@ function confirmOrderDeletion(order) {
     });
   };
 }
-function records(page, data) {
+function records(page, data, stores = []) {
   if (page === "payments") return paymentList(data);
   if (page === "products")
     return table(
-      ["Product", "Category", "Price", "Stock", "Actions"],
+      ["Product", "Store Name", "Category", "Price", "Stock", "Actions"],
       data.map((p) => [
         `<div class="product-identity">${pic(p)}<strong>${esc(p.title)}</strong></div>`,
+        esc(stores.find(t=>t.id===productStore(p))?.name || productStore(p)),
         esc(p.categoryName),
         money(p.price),
         Number(p.stock),
@@ -960,6 +984,18 @@ export async function admin(route) {
     const [staff,roles] = await Promise.all([call("adminListStaff"),call("studioRoles")]);
     body = staffView(staff);
     bind = () => bindStaff(staff,roles);
+  } else if (page === "stores") {
+    const stores = await call("adminListStores");
+    body = `<p>Create store names and manage each store's products.</p>
+      <button class="btn" id="create-store">Add store</button><div id="store-list">${table(["Store Name","Actions"],
+        stores.map(t=>[esc(t.name), `${edit(t.id)} ${link(storePath("products",s.profile.role)+"?store="+encodeURIComponent(t.id),"View products","under")}`]))}</div>`;
+    bind = () => {
+      $("#create-store").onclick = () => storeEditor();
+      $("#store-list").onclick = event => {
+        const store = stores.find(t=>t.id===event.target.closest("[data-edit-prod]")?.dataset.editProd);
+        if (store) storeEditor(store);
+      };
+    };
   } else if (page === "audit") {
     body = auditView(await call("adminAudit"));
   } else if (page === "campaigns") {
@@ -981,6 +1017,9 @@ export async function admin(route) {
     const editable=canAction(s.profile,page,"edit");
     bind = () => {if(editable) bindSettings(page === "content"); else $("#settings").querySelectorAll("input,textarea,select,button").forEach(el=>el.disabled=true);};
   } else {
+    const stores = page === "products" ? await call("adminListStores") : [];
+    const requestedStore = new URLSearchParams(location.search).get("store");
+    const initialStore = stores.some(t=>t.id===requestedStore) ? requestedStore : "";
     if (page === "customers") data = await call("adminCustomers");
     else if (group !== "orders") data = s["all" + group] || (await fetchAll(group));
     const drafts = page === "products" && (canAction(s.profile,"products","edit") || canAction(s.profile,"products","create")) ? await call("adminDraftList") : [];
@@ -995,6 +1034,7 @@ export async function admin(route) {
             ? ["Active", "Inactive", "Returning", "New buyer", "No orders"]
             : [];
     body = `<div class="row">${input("search", "Find", new URLSearchParams(location.search).get("q"), 'id="find"')}
+      ${page === "products" ? select("storeFilter", "Store Name", [["","All stores"], ...stores.map(t=>[t.id,t.name])], initialStore, 'id="store-filter"') : ""}
       ${filter.length ? select("filter", "Filter", ["All", ...filter], "All", 'id="filter"') : ""}
       ${archiveable ? check("archive", "Archived", false) : ""}${create ? '<button class="btn" id="create">Add new</button>' : ""}
       ${page === "products" && (canAction(s.profile,"products","create") || canAction(s.profile,"products","edit")) ? '<button class="btn outline" id="import-products">Import CSV</button>' : ""}
@@ -1013,6 +1053,7 @@ export async function admin(route) {
         filtered = data.filter(
           (x) =>
             (page==="customers" || !!x.archived === !!$('[name="archive"]')?.checked) &&
+            (page !== "products" || !$("#store-filter")?.value || productStore(x)===$("#store-filter").value) &&
             (!filter ||
               filter === "All" ||
               (page === "payments" ? paymentStatus(x) === filter : page==="customers" ?
@@ -1044,11 +1085,11 @@ export async function admin(route) {
         if(sort==="Stock low to high") filtered.sort((a,b)=>a.stock-b.stock);
         const size=25, pages=Math.max(1,Math.ceil(filtered.length/size));
         recordPage=Math.min(recordPage,pages-1);
-        $("#records").innerHTML = `<p role="status">${filtered.length} records</p>` + records(page,filtered.slice(recordPage*size,(recordPage+1)*size)) +
+        $("#records").innerHTML = `<p role="status">${filtered.length} records</p>` + records(page,filtered.slice(recordPage*size,(recordPage+1)*size),stores) +
           (pages>1 ? `<div class="pager row"><button class="under" data-record-page="-1" ${recordPage===0?"disabled":""}>Previous</button>
           <span>${recordPage+1} / ${pages}</span><button class="under" data-record-page="1" ${recordPage===pages-1?"disabled":""}>Next</button></div>` : "");
       }
-      $$("#find,#filter,#sort-products,[name=archive]").forEach(el=>el.oninput=()=>{recordPage=0;draw();});
+      $$("#find,#filter,#sort-products,#store-filter,[name=archive]").forEach(el=>el.oninput=()=>{recordPage=0;draw();});
       if (page === "products") {
         // Reuse the storefront subscription, retaining the active search and archive filter.
         const sync = () => {
@@ -1069,7 +1110,7 @@ export async function admin(route) {
         const orders=await call("adminExport");
         downloadCsv("velora-orders",[["id","date","status","paymentStatus","totalAmount"],...orders.map(o=>[o.id,time(o.createdAt),o.status,o.paymentStatus,o.totalAmount])]);
       } catch(e){toast(e.message);}};
-      if (create) $("#create").onclick = () => editor(group);
+      if (create) $("#create").onclick = () => editor(group,{},null,$("#store-filter")?.value || defaultStoreId);
       $$("[data-draft]").forEach(b=>b.onclick=()=>{
         const draft=drafts.find(d=>d.id===b.dataset.draft);
         editor("products",{...draft.data,id:draft.productId || undefined,stock:draft.data.stock,costPrice:draft.costPrice},draft);
@@ -1142,13 +1183,13 @@ function studioShell(page,body,bind,area = "store") {
   const role = s.profile.role, superAdmin = role === "super_admin";
   const groups = [
     ["Overview", [[superAdmin?"super":"overview","Dashboard"],["analytics","Analytics"],["audit","Activity Logs"]]],
-    ["Store management", [["products","Products"],["categories","Categories"],["collections","Collections"],["inventory","Inventory"],["orders","Orders"],["payments","Payment Verification"],["returns","Returns & Refunds"],["customers","Customers"]]],
+    ["Store management", [["products","Products"],["stores","Store Names"],["categories","Categories"],["collections","Collections"],["inventory","Inventory"],["orders","Orders"],["payments","Payment Verification"],["returns","Returns & Refunds"],["customers","Customers"]]],
     ["Marketing", [["coupons","Coupons & Discounts"],["campaigns","Offers & Promotions"],["reviews","Reviews & Ratings"],["notifications","Notifications"],["newsletter","Subscribers"]]],
     ["Website management", [["cms","Website Editor"],["content","Homepage & SEO"],["media","Media Library"],["settings","Store Settings"]]],
     ["Finance", [["finance","Transactions"],["reports","Reports"]]],
     ["Administration", [["admins","Admin Users"],["roles","Roles & Permissions"],["security","Security"],["backup","Database Backup & Export"],["reset","Reset Website"]]]
   ];
-  const pathFor = k => k === "super" ? "/admin" : ["admins","audit","roles","security","backup"].includes(k) ? "/admin/"+k : storePath(k,role);
+  const pathFor = k => k === "super" ? "/admin" : ["admins","audit","roles","security","backup","stores"].includes(k) ? "/admin/"+k : storePath(k,role);
   const visible = k => k === "super" ? superAdmin : allowedPage(k);
   const nav = groups.map(([label,items])=>{
     const links=items.filter(([k])=>visible(k));

@@ -152,6 +152,7 @@ export async function receiptUrl(order) {
   return proofs.get(order.proofId) || order.paymentScreenshot;
 }
 let fixtureGmail = "";
+const fixtureStores = [{id:"velora",name:"VELORA"}];
 export async function call(action, d) {
   if (sessionStorage.getItem("fail")) throw Error("Service unavailable.");
   if (action === "studioAnalytics") {
@@ -184,6 +185,14 @@ export async function call(action, d) {
     if (action === "adminCustomerHistory") return {profile:docs.users[d.id],orders:[]};
     if (action === "adminCustomerAccess") { setDoc({group:"users",id:d.id},{archived:d.archived}); return {ok:true}; }
     if (action === "adminListStaff") return [{...docs.users.test,id:"test"}];
+    if (action === "adminListStores") return structuredClone(fixtureStores);
+    if (action === "adminStoreWrite") {
+      if (docs.users.test.role !== "super_admin") throw Error("Super administrator access required.");
+      const id=d.id || crypto.randomUUID(), existing=fixtureStores.find(s=>s.id===id);
+      if (existing) existing.name=d.name;
+      else fixtureStores.push({id,name:d.name});
+      return {ok:true,id};
+    }
     if (action === "adminAudit") return [];
     if (action === "adminManageStaff") return {ok:true};
     if (action === "adminReset") {

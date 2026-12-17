@@ -231,7 +231,7 @@ test("mobile admin, protected customer route and product edit", async ({ page })
   await page.locator("#prod-form input[name=stock]").fill("2");
   await page.locator("#prod-form").getByRole("button", {name:"Save changes"}).click();
   await expect(page.locator("dialog")).toBeHidden();
-  await expect(page.locator("tbody tr:first-child td").nth(3)).toHaveText("2");
+  await expect(page.locator("tbody tr:first-child td").nth(4)).toHaveText("2");
 });
 test("mobile admin can cancel or permanently delete a product", async ({ page }) => {
   await start(page, 320, "admin");

@@ -160,6 +160,8 @@ try {
   await assert.rejects(b.invoke({action:"adminListStaff"}), {code:"PERMISSION_DENIED"});
   await assert.rejects(updateDoc(doc(b.client,"products",pid),{stock:100}), {code:"permission-denied"});
   await db.doc("users/" + b.uid).update({permissions:["dashboard","payments","orders","products"]});
+  assert.ok((await b.invoke({action:"adminListStores"})).some(s=>s.id==="velora"));
+  await assert.rejects(b.invoke({action:"adminStoreWrite",name:"Unauthorized"}), {code:"PERMISSION_DENIED"});
   assert.equal((await b.invoke(read)).image, receipt);
   for (const { client } of [a, b]) {
     const privateRef = doc(client, "_receipts", order.id);
@@ -263,11 +265,24 @@ try {
   assert.equal((await db.doc("orders/" + stale.id).get()).exists, false);
   console.log("PASS admin-only product deletion, preserved payments and stale-cart rejection");
   await db.doc("users/" + b.uid).update({role:"super_admin"});
+  const storeName = "Store " + crypto.randomUUID();
+  const store = await b.invoke({action:"adminStoreWrite",name:storeName});
+  assert.ok((await b.invoke({action:"adminListStores"})).some(s=>s.id===store.id && s.name===storeName));
+  await assert.rejects(b.invoke({action:"adminStoreWrite",name:storeName.toUpperCase()}), /already exists/);
+  await b.invoke({action:"adminStoreWrite",id:store.id,name:storeName+" renamed"});
+  await assert.rejects(getDoc(doc(b.client,"_stores",store.id)), {code:"permission-denied"});
   const categorySlug = "test-" + crypto.randomUUID();
   const category = await b.invoke({action:"adminWrite",group:"categories",operation:"create",
     data:{name:"Test category",slug:categorySlug,image:""}});
   const product = await b.invoke({action:"adminWrite",group:"products",operation:"create",
-    data:{title:"Test product",slug:"test-" + crypto.randomUUID(),categorySlug,price:100,stock:4,images:[]}});
+    data:{title:"Test product",slug:"test-" + crypto.randomUUID(),categorySlug,price:100,stock:4,images:[],storeId:store.id}});
+  await assert.rejects(b.invoke({action:"adminWrite",group:"products",operation:"update",id:product.id,
+    data:{storeId:"missing-store"}}), /Choose an existing store/);
+  await db.doc("users/" + b.uid).update({role:"admin"});
+  await assert.rejects(b.invoke({action:"adminWrite",group:"products",operation:"update",id:product.id,data:{storeId:"velora"}}), {code:"PERMISSION_DENIED"});
+  await assert.rejects(b.invoke({action:"adminDraftSave",productId:product.id,expectedStock:4,confirm:true,
+    data:{title:"Draft",slug:"draft",categorySlug,price:100,stock:4,storeId:"velora"}}), {code:"PERMISSION_DENIED"});
+  await db.doc("users/" + b.uid).update({role:"super_admin"});
   await assert.rejects(b.invoke({action:"adminWrite",group:"products",operation:"update",id:product.id,
     data:{stock:3},expected:{stock:5}}), /Record changed/);
   await b.invoke({action:"adminWrite",group:"products",operation:"update",id:product.id,data:{stock:3},expected:{stock:4}});

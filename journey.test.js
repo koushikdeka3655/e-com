@@ -162,8 +162,34 @@ try {
   const [download]=await Promise.all([superPage.waitForEvent("download"),superPage.click("#backup-form button")]);
   expect(download.suggestedFilename()).toMatch(/^velora-products-.*\.json$/);
   await expect(superPage.locator("#backup-status")).toContainText("Export complete");
+  await superPage.goto("http://127.0.0.1:5198/admin/stores");
+  await superPage.setViewportSize({width:390,height:820});
+  await expect(superPage.locator("#create-store")).toBeVisible();
+  expect(await superPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await superPage.click("#create-store");
+  await superPage.fill("#store-form [name=name]", "North Boutique");
+  await superPage.click("#store-form [type=submit]");
+  await expect(superPage.locator("#store-list")).toContainText("North Boutique");
+  await superPage.locator("#store-list tr").filter({hasText:"North Boutique"}).getByText("View products").click();
+  await expect(superPage.locator("#store-filter option:checked")).toHaveText("North Boutique");
+  await db.doc("categories/test-category").set({name:"Test category",slug:"test-category"});
+  await superPage.click("#create");
+  await expect(superPage.locator("#prod-form [name=storeId] option:checked")).toHaveText("North Boutique");
+  await superPage.fill("#prod-form [name=title]", "North silk shirt");
+  await superPage.selectOption("#prod-form [name=categorySlug]", "test-category");
+  await superPage.fill("#prod-form [name=price]", "1000");
+  await superPage.fill("#prod-form [name=stock]", "5");
+  await superPage.click("#prod-form [type=submit]:not([data-draft])");
+  await expect(superPage.locator("#records")).toContainText("North silk shirt");
+  await superPage.locator("#records [data-edit-prod]").click();
+  await superPage.fill("#prod-form [name=title]", "North cotton shirt");
+  await superPage.click("#prod-form [type=submit]:not([data-draft])");
+  await expect(superPage.locator("#records")).toContainText("North cotton shirt");
+  await superPage.locator("#records [data-delete-product]").click();
+  await superPage.click("#delete-product [type=submit]");
+  await expect(superPage.locator("#records")).not.toContainText("North cotton shirt");
   await superPage.close();
-  console.log("PASS Super Admin browser navigation across 18 dashboard modules");
+  console.log("PASS Super Admin navigation and mobile store creation, product editing and deletion");
 
 } finally {
   if (tempDir) {

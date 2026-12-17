@@ -202,6 +202,12 @@ Checkout uses your existing Firebase Authentication and Cloud Firestore project 
 
 ## Tests
 
+### Store Names in Studio
+
+Super Admin `/admin/stores` par **Store Names** mein stores create ya rename kar sakta hai. **View products** se us store ka Products view khulta hai. Products mein Store Name filter se sabhi stores ya ek store dekhein. Add new aur Edit mein Store Name choose karein. Purane products bina store assignment ke default VELORA store mein dikhte hain. Delete confirmation existing orders ko preserve karta hai.
+
+Store registry private hai aur store creation, renaming aur product reassignment server par Super Admin role check aur audit log ke saath hote hain. Normal Admin apni existing product permissions ke mutabik products manage kar sakta hai. Store Names admin catalog grouping ke liye hain. Storefront aur checkout ka existing shared catalog behavior unchanged hai.
+
 Run `npm ci`, then `npm test`, `npm run test:firebase` and `npm run build`. Use Chrome, or set `CHROMIUM_PATH` to an installed Chromium browser. The integration suite needs Firebase CLI 15 and Java 21+. It runs the local API and two browsers against Auth and Firestore emulators in demo-velora. Rules tests intentionally produce permission denials.
 
 `npm run dev` and `npm run preview` serve the frontend only. To test a complete build run `npm start` with authorized server configuration. The usual build reads public catalog data. Set `SKIP_CATALOG=1` for offline builds with core SEO pages only. `npm run check:backend` checks that the configured site rejects anonymous checkout without creating an order. For a different Firebase project update the client config, server project check and public build catalog endpoint together.

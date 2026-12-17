@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { HttpsError } from './api-errors.mjs';
-import { check, validId } from './commerce.js';
+import { check, validId, defaultStoreId, productStore } from './commerce.js';
 import { validateVariants } from './stock.js';
 import { can, canAction, isStaff, permissions, validPermission } from './admin-permissions.js';
 
@@ -28,7 +28,7 @@ const num = (v, max = 10000000) => Number.isFinite(v) && v >= 0 && v <= max;
 const integer = (v, max = 10000000) => Number.isInteger(v) && num(v, max);
 const contentKeys = ['heroTitle','heroSubtitle','heroImage','bannerText','bannerImage','announcement','story','hiddenSections','seoTitle','seoDescription','heroSlides'];
 const settingKeys = ['upiId','merchantName','codEnabled','shippingCharge','expressCharge','freeShippingThreshold','gstPercent','pincodes','email','phone','Instagram','Facebook','Pinterest','YouTube','support','shippingPolicy','returnPolicy','privacy','terms','storeName','businessAddress','gstin','businessState','maintenanceMode'];
-const productKeys = ['images','title','categorySlug','categoryName','brand','description','specifications','care','sizeGuide','videoUrl','slug','price','discountPercent','stock','variants','sizes','colors','featured','bestSeller','trending','limited','curated','newArrival','sku','barcode','hsn','gstPercent','lowStockThreshold','seoTitle','seoDescription','stockVariants'];
+const productKeys = ['images','title','categorySlug','categoryName','brand','description','specifications','care','sizeGuide','videoUrl','slug','price','discountPercent','stock','variants','sizes','colors','featured','bestSeller','trending','limited','curated','newArrival','sku','barcode','hsn','gstPercent','lowStockThreshold','seoTitle','seoDescription','stockVariants','storeId'];
 const schemas = {
   products: productKeys, categories: ['image','name','slug'], coupons: ['code','active','discountPercent','minimum','expires','type','amount','usageLimit','firstOrderOnly','productIds','categorySlugs'],
   reviews: ['approved'], collections: ['name','slug','description','image','productIds'], settings: [...contentKeys, ...settingKeys],
@@ -40,7 +40,8 @@ function validate(group, data, section) {
   check(allowed && Object.keys(data).length > 0 && Object.keys(data).every(k => allowed.includes(k)), 'Invalid fields.');
   for (const [k,v] of Object.entries(data)) {
     let ok;
-    if (['images'].includes(k)) ok = Array.isArray(v) && v.length <= 12 && v.every(image) && v.join('').length <= 820000;
+    if (k === 'storeId') ok = validId(v);
+    else if (['images'].includes(k)) ok = Array.isArray(v) && v.length <= 12 && v.every(image) && v.join('').length <= 820000;
     else if (['image','heroImage','bannerImage'].includes(k)) ok = image(v);
     else if (['variants','sizes','colors','hiddenSections','productIds','categorySlugs'].includes(k)) ok = strings(v);
     else if (k === 'heroSlides') ok = Array.isArray(v) && v.length <= 8 && v.every(s => s && Object.keys(s).every(x => ['title','subtitle','image'].includes(x)) && text(s.title,150) && text(s.subtitle,300) && image(s.image));
@@ -75,7 +76,7 @@ function validate(group, data, section) {
   if(group==='coupons' && data.productIds) check(data.productIds.every(validId),'Invalid product ID.');
   if(group==='coupons' && data.categorySlugs) check(data.categorySlugs.every(x=>/^[\p{L}\d][\p{L}\d_-]*$/u.test(x)),'Invalid category slug.');
 }
-export const adminActions = new Set(['adminCustomerExport','adminDraftList','adminDraftSave','adminDraftPublish','adminProductCost','adminDashboard','adminExport','adminWrite','adminCustomers','adminCustomerHistory','adminCustomerAccess','adminListStaff','adminManageStaff','adminAudit','adminReset']);
+export const adminActions = new Set(['adminListStores','adminStoreWrite','adminCustomerExport','adminDraftList','adminDraftSave','adminDraftPublish','adminProductCost','adminDashboard','adminExport','adminWrite','adminCustomers','adminCustomerHistory','adminCustomerAccess','adminListStaff','adminManageStaff','adminAudit','adminReset']);
 
 export async function adminAction(d, uid, { db, ref, stamp, auth }) {
   const profile = (await ref('users', uid).get()).data();
@@ -89,6 +90,34 @@ export async function adminAction(d, uid, { db, ref, stamp, auth }) {
     audit(tx, db, stamp, uid, action, target);
     return result;
   });
+  const checkStore = async (tx, current, data, live) => {
+    if (!data?.storeId) return;
+    if (data.storeId !== productStore(live)) requireSuper(current);
+    if (data.storeId !== defaultStoreId) check((await tx.get(ref('_stores',data.storeId))).exists, 'Choose an existing store.');
+  };
+  if (d.action === 'adminListStores') {
+    requirePermission(profile,'products');
+    const [settings, stores] = await Promise.all([ref('settings','store').get(), db.collection('_stores').get()]);
+    return [{id:defaultStoreId,name:settings.data()?.storeName || 'VELORA'}, ...stores.docs.map(row).sort((a,b)=>a.name.localeCompare(b.name))];
+  }
+  if (d.action === 'adminStoreWrite') {
+    requireSuper(profile);
+    check(typeof d.name === 'string' && d.name.trim().length >= 2 && d.name.trim().length <= 100, 'Enter a store name of 2–100 characters.');
+    check(!d.id || validId(d.id), 'Invalid store reference.');
+    const name=d.name.trim(), nameKey=name.toLocaleLowerCase('en'), id=d.id || randomUUID();
+    await writeAudit(d.id ? 'store.update' : 'store.create',id,async(tx,current)=>{
+      requireSuper(current);
+      const settingsRef=ref('settings','store'), settings=(await tx.get(settingsRef)).data();
+      const stores=await tx.get(db.collection('_stores'));
+      check(id===defaultStoreId || (d.id ? stores.docs.some(s=>s.id===id) : !stores.docs.some(s=>s.id===id)), 'Store unavailable.');
+      check(id===defaultStoreId || String(settings?.storeName || 'VELORA').trim().toLocaleLowerCase('en')!==nameKey, 'Store name already exists.');
+      check(!stores.docs.some(s=>s.id!==id && s.data().nameKey===nameKey), 'Store name already exists.');
+      if(id===defaultStoreId) tx.set(settingsRef,{storeName:name,updatedAt:stamp()},{merge:true});
+      else if(d.id) tx.update(ref('_stores',id),{name,nameKey,updatedAt:stamp()});
+      else tx.create(ref('_stores',id),{name,nameKey,createdAt:stamp(),updatedAt:stamp()});
+    });
+    return {ok:true,id};
+  }
   if (d.action === 'adminDraftList') {
     if(!canAction(profile,'products','edit')) requirePermission(profile,'products','create');
     return (await db.collection('_productDrafts').where('state','==','draft').limit(200).get()).docs.map(row)
@@ -106,14 +135,16 @@ export async function adminAction(d, uid, { db, ref, stamp, auth }) {
     await writeAudit('product.draft.save',id,async(tx,current)=>{
       requirePermission(current,'products',d.productId?'edit':'create');
       const r=ref('_productDrafts',id), old=(await tx.get(r)).data();
+      let live;
       check(!d.id || old?.state==='draft','Draft unavailable.');
       check(!old || old.createdBy===uid || canAction(current,'products','edit'),'Draft access denied.');
       check(!old || (old.productId || null)===(d.productId || null),'Draft target changed.');
       if (d.productId) {
-        const live=(await tx.get(ref('products',d.productId))).data();
+        live=(await tx.get(ref('products',d.productId))).data();
         check(live,'Product unavailable.');
         check(d.expectedStock===live.stock,'Stock changed. Reload before saving.');
       }
+      await checkStore(tx,current,data,live);
       tx.set(r,{state:'draft',createdBy:old?.createdBy || uid,productId:d.productId || null,data,costPrice:cost,expectedStock:d.expectedStock ?? null,updatedAt:stamp()});
     });
     return {ok:true,id};
@@ -128,6 +159,7 @@ export async function adminAction(d, uid, { db, ref, stamp, auth }) {
       validate('products',draft.data);
       const id=draft.productId || randomUUID(), productRef=ref('products',id), live=(await tx.get(productRef)).data();
       check(draft.productId ? live && live.stock===draft.expectedStock : !live,'Product changed. Reload the draft.');
+      await checkStore(tx,current,draft.data,live);
       validateVariants({...live,...draft.data});
       const cats=await tx.get(db.collection('categories').where('slug','==',draft.data.categorySlug));
       check(cats.docs.some(c=>!c.data().archived),'Choose an active category.');
@@ -269,8 +301,14 @@ export async function adminAction(d, uid, { db, ref, stamp, auth }) {
   if (d.action === 'adminReset') {
     for (const p of ['products','categories','collections','content']) requirePermission(profile,p,'delete');
     check(d.confirm === true, 'Confirm reset.');
+    const otherProducts=(await db.collection('products').get()).docs.filter(x=>!x.data().archived && productStore(x.data())!==defaultStoreId);
+    const otherIds=new Set(otherProducts.map(x=>x.id)), otherCategories=new Set(otherProducts.map(x=>x.data().categorySlug));
     for (const group of ['products','categories','collections']) {
-      const docs = (await db.collection(group).get()).docs.filter(x => !x.data().archived);
+      const docs = (await db.collection(group).get()).docs.filter(x => {
+        const data=x.data();
+        return !data.archived && (group==='products' ? productStore(data)===defaultStoreId :
+          group==='categories' ? !otherCategories.has(data.slug) : !(data.productIds || []).some(id=>otherIds.has(id)));
+      });
       for (let i=0;i<docs.length;i+=300) {
         await writeAudit('website.archive',group,async (tx,current) => {
           requirePermission(current,group,'delete');
@@ -319,6 +357,7 @@ export async function adminAction(d, uid, { db, ref, stamp, auth }) {
       const existing = (await tx.get(target)).data();
       if (d.operation === 'create') check(!existing, 'Record already exists.');
       else check(existing, 'Record unavailable.');
+      if (group==='products') await checkStore(tx,current,data,existing);
       if (d.expected && existing) {
         for (const [k,v] of Object.entries(d.expected)) {
           check(['stock','title','price','archived','slug','updatedAt'].includes(k), 'Invalid version.');

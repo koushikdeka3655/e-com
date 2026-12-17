@@ -11,15 +11,15 @@ export function studioRoute(path, role) {
   if (role === "super_admin") {
     if (!section) return { area: "console", page: "super" };
     if (section === "super") return null;
-    if (["admins", "audit", "roles", "security", "backup"].includes(section))
+    if (["admins", "audit", "roles", "security", "backup", "stores"].includes(section))
       return child ? null : { area: "console", page: section };
     if (section === "store") {
-      if (["admins", "audit", "roles", "security", "super", "store"].includes(child)) return null;
+      if (["admins", "audit", "roles", "security", "backup", "stores", "super", "store"].includes(child)) return null;
       return { area: "store", page: child || "overview" };
     }
     // Keep previously shared store links working.
     return child ? null : { area: "store", page: section };
   }
-  if (role !== "admin" || child || ["admins", "audit", "roles", "security", "backup", "store", "super"].includes(section)) return null;
+  if (role !== "admin" || child || ["admins", "audit", "roles", "security", "backup", "stores", "store", "super"].includes(section)) return null;
   return { area: "store", page: section || "overview" };
 }
