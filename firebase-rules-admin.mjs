@@ -32,7 +32,7 @@ export function securityCases() {
     ...privatePaths.map(p=>make('get',p+'/probe',true))];
 }
 
-export async function rulesAction(d, uid, {db,ref,stamp,token,credential,fetcher=fetch}) {
+export async function rulesAction(d, uid, {db,ref,stamp,token,credential,clientEmail,fetcher=fetch}) {
   requireSuper((await ref('users',uid).get()).data());
   if (!credential) fail('failed-precondition','Firebase Rules management is unavailable in this environment.');
   let access;
@@ -44,7 +44,7 @@ export async function rulesAction(d, uid, {db,ref,stamp,token,credential,fetcher
       response=await fetcher(base+path,{method,headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},
         ...(body ? {body:JSON.stringify(body)} : {}),signal:AbortSignal.timeout(18000)});
     } catch { fail('unavailable','Firebase Rules could not be reached. Check the current release before retrying.'); }
-    if (response.status===403) fail('failed-precondition','Grant the server service account Firebase Rules Admin and enable the Firebase Rules API.');
+    if (response.status===403) fail('failed-precondition','Grant '+(clientEmail || 'the server service account')+' Firebase Rules Admin and enable the Firebase Rules API.');
     if (!response.ok) fail('unavailable','Firebase Rules request failed (HTTP '+response.status+'). Check the current release before retrying.');
     try { return await response.json(); } catch { fail('unavailable','Invalid Firebase Rules response.'); }
   }

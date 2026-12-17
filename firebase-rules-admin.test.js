@@ -41,6 +41,15 @@ test('rules publishing requires super admin and recent authentication',async()=>
   assert.equal(s.calls.length,0);
 });
 
+test('permission errors identify the server account only after super admin authorization',async()=>{
+  const f=fixture();
+  f.context.clientEmail='server@example.iam.gserviceaccount.com';
+  f.context.fetcher=async()=>new Response('',{status:403});
+  await assert.rejects(rulesAction({action:'rulesGet'},'operator',f.context),/server@example\.iam\.gserviceaccount\.com/);
+  const a=fixture('admin');
+  await assert.rejects(rulesAction({action:'rulesGet'},'operator',{...f.context,ref:a.context.ref}),{code:'permission-denied'});
+});
+
 test('rules validation fails closed and stale releases cannot be published',async()=>{
   const f=fixture();f.setPass(false);
   await assert.rejects(rulesAction({action:'rulesPublish',source:'bad',confirm:true,expectedRuleset:f.release()},'operator',f.context),/failed validation/);

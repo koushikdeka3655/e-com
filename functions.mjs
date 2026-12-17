@@ -47,7 +47,7 @@ function configuration() {
   };
 }
 
-let db, auth, FieldValue, rulesCredential, connecting;
+let db, auth, FieldValue, rulesCredential, rulesClientEmail, connecting;
 async function initializeStore() {
   const key = configuration();
   const [appModule, authModule, firestoreModule] = await Promise.all([
@@ -74,6 +74,7 @@ async function initializeStore() {
       appModule.getApps().find((a) => a.name === "velora") || appModule.initializeApp(options, "velora");
     auth = authModule.getAuth(app);
     rulesCredential = key ? app.options.credential : null;
+    rulesClientEmail = key?.clientEmail;
     FieldValue = firestoreModule.FieldValue;
     db = firestoreModule.initializeFirestore(app, { preferRest: Boolean(key) });
   } catch (error) {
@@ -384,7 +385,7 @@ async function storeAction(d, token, ip) {
     if (!uid) throw new HttpsError("unauthenticated", "Sign in to continue.");
     requireSuper((await ref("users",uid).get()).data());
     await limit(uid+":"+d.action, d.action === "rulesGet" ? 30 : d.action === "rulesValidate" ? 10 : 3);
-    return rulesAction(d,uid,{db,ref,stamp,token,credential:rulesCredential});
+    return rulesAction(d,uid,{db,ref,stamp,token,credential:rulesCredential,clientEmail:rulesClientEmail});
   }
   if (invoiceActions.has(d.action)) {
     if (!uid) throw new HttpsError("unauthenticated","Sign in to continue.");
