@@ -467,8 +467,11 @@ export default async function handler(req, res) {
       if (!bearer) throw new HttpsError("unauthenticated", "Sign in to continue.");
       try {
         token = await auth.verifyIdToken(bearer[1], true);
-      } catch {
-        throw new HttpsError("unauthenticated", "Please sign in again.");
+      } catch (error) {
+        const code = typeof error.code === "string" && /^[a-z0-9/-]{1,60}$/i.test(error.code)
+          ? error.code : "verification-failed";
+        console.error("Firebase token verification failed", code);
+        throw new HttpsError("unauthenticated", "Please sign in again. Verification code: " + code + ".");
       }
     }
     const ip = req.headers["x-vercel-forwarded-for"] || req.socket?.remoteAddress || "unknown";
