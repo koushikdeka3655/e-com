@@ -297,3 +297,5 @@
   .studio .sidebar-collapsed .studio-nav-links { display: block; }
   .studio .premium-studio .studio-collapse { display: none; }
 }
+.rules-source { width: 100%; min-height: 420px; resize: vertical; font: 13px/1.5 ui-monospace, Consolas, monospace; tab-size: 2; }
+.rules-actions { flex-wrap: wrap; }

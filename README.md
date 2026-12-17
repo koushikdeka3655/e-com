@@ -10,6 +10,32 @@ links remain supported. Legacy administrators without a permission list retain
 the previous operational modules, and do not inherit new finance or security
 privileges.
 
+### Firebase Rules editor
+
+Open **Super Admin → Administration → Firebase Rules** (`/admin/firebase-rules`).
+The editor loads the deployed rules for the default Cloud Firestore database.
+Edit, validate, confirm and verify your identity to publish. The panel records
+deployment history and can restore a previous version after the same checks.
+Firebase may take several minutes to propagate a release. Rules govern Firestore
+client requests across the project. Server SDK requests use IAM permissions.
+Validation checks syntax and selected access scenarios, and cannot guarantee that
+every possible request is secure. The Firebase Rules test API can incur usage.
+
+One-time setup requires the **Firebase Rules API** to be enabled in project
+`e-com-198fb` and the service account used by Vercel's private
+`FIREBASE_SERVICE_ACCOUNT` to have **Firebase Rules Admin**
+(`roles/firebaserules.admin`). Grant the role to that specific service account
+in [Google Cloud IAM](https://console.cloud.google.com/iam-admin/iam?project=e-com-198fb).
+Enable the API in [API Library](https://console.cloud.google.com/apis/library/firebaserules.googleapis.com?project=e-com-198fb).
+Keep the existing Firestore and Authentication permissions. No private key is
+entered into the editor. See [Firebase Rules deployment](https://firebase.google.com/docs/rules/manage-deploy).
+
+Panel publications update Firebase immediately after confirmation. They do not
+modify `firestore.rules` in GitHub. Download the source and commit it to keep the
+repository aligned before running a future Firebase CLI rules deployment.
+If a rules change prevents Studio access, restore the last known good rules in
+the Firebase console. This editor manages Firestore rules only.
+
 ### Studio features
 
 - Dashboard and analytics use stored orders, customers and inventory, with IST

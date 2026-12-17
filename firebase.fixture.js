@@ -155,6 +155,11 @@ let fixtureGmail = "";
 const fixtureStores = [{id:"velora",name:"VELORA"}];
 export async function call(action, d) {
   if (sessionStorage.getItem("fail")) throw Error("Service unavailable.");
+  if (action.startsWith("rules")) {
+    if (docs.users.test.role !== "super_admin") throw Error("Super administrator access required.");
+    if (action === "rulesGet") return {ruleset:"projects/e-com-198fb/rulesets/test",source:"rules_version = '2';",history:[]};
+    if (action === "rulesValidate") return {ok:true,passed:85,total:85,issues:[]};
+  }
   if (action === "studioAnalytics") {
     const all=g=>Object.entries(docs[g] || {}).map(([id,x])=>({...x,id}));
     return metrics(all("orders"),all("products"),all("users"),dateRange(d?.range,d?.from,d?.to));

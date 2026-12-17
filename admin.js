@@ -47,12 +47,14 @@ import { variantFields, bindVariants, readVariants } from "./studio-product.js";
 import { canAction } from "./admin-permissions.js";
 import { analyticsPage, inventoryPage, rolesPage, notificationsPage, bindGlobalSearch } from "./studio-premium.js";
 import { storePath, studioRoute } from "./studio-routes.js";
+import { rulesPage } from "./studio-rules.js";
 import "./admin.css";
 
 const pages = {
   overview: "Overview",
   products: "Products",
   stores: "Store Names",
+  "firebase-rules": "Firebase Rules",
   categories: "Categories",
   collections: "Collections",
   orders: "Orders",
@@ -75,7 +77,7 @@ const pagePermission = { overview:"dashboard", products:"products", categories:"
   reviews:"reviews", content:"content", settings:"settings", reset:"content",
   cms:"content",media:"media",finance:"finance",reports:"reports",returns:"returns",analytics:"dashboard",inventory:"inventory",notifications:"notifications" };
 const superAdmin = () => s.profile?.role === "super_admin" && isStaff(s.profile);
-const allowedPage = page => ["admins","audit","roles","security","backup","stores"].includes(page) ? superAdmin()
+const allowedPage = page => ["admins","audit","roles","security","backup","stores","firebase-rules"].includes(page) ? superAdmin()
   : can(s.profile,pagePermission[page]) && (page !== "reports" || can(s.profile,"finance")) && (page !== "reset" || (can(s.profile,"products") && can(s.profile,"categories") && can(s.profile,"collections")));
 const write = (group, operation, id, data, extra = {}) => call("adminWrite", {group,operation,id,data,...extra});
 const statuses = ["Pending", ...stages, "Cancelled", "Refunded"];
@@ -940,6 +942,7 @@ export async function admin(route) {
   if (page === "super" || page === "analytics") {
     const result = await analyticsPage(s.profile.role);
     body = result.body; bind = result.bind;
+  } else if (page === "firebase-rules") { const result=await rulesPage(); body=result.body; bind=result.bind;
   } else if (page === "backup") { const result=backupPage(); body=result.body; bind=result.bind;
   } else if (page === "cms" || page === "media") {
     const result=await (page === "cms" ? cmsPage(s.profile) : mediaPage(s.profile)); body=result.body; bind=result.bind;
@@ -1187,9 +1190,9 @@ function studioShell(page,body,bind,area = "store") {
     ["Marketing", [["coupons","Coupons & Discounts"],["campaigns","Offers & Promotions"],["reviews","Reviews & Ratings"],["notifications","Notifications"],["newsletter","Subscribers"]]],
     ["Website management", [["cms","Website Editor"],["content","Homepage & SEO"],["media","Media Library"],["settings","Store Settings"]]],
     ["Finance", [["finance","Transactions"],["reports","Reports"]]],
-    ["Administration", [["admins","Admin Users"],["roles","Roles & Permissions"],["security","Security"],["backup","Database Backup & Export"],["reset","Reset Website"]]]
+    ["Administration", [["admins","Admin Users"],["roles","Roles & Permissions"],["security","Security"],["firebase-rules","Firebase Rules"],["backup","Database Backup & Export"],["reset","Reset Website"]]]
   ];
-  const pathFor = k => k === "super" ? "/admin" : ["admins","audit","roles","security","backup","stores"].includes(k) ? "/admin/"+k : storePath(k,role);
+  const pathFor = k => k === "super" ? "/admin" : ["admins","audit","roles","security","backup","stores","firebase-rules"].includes(k) ? "/admin/"+k : storePath(k,role);
   const visible = k => k === "super" ? superAdmin : allowedPage(k);
   const nav = groups.map(([label,items])=>{
     const links=items.filter(([k])=>visible(k));

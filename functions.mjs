@@ -10,7 +10,8 @@ import { financeActions, financeAction } from "./studio-finance.mjs";
 import { requestReturn, returnsAction, historyEntry, addHistory, nextStage } from "./returns.mjs";
 import { stockChange } from "./stock.js";
 import { studioActions, studioAction } from "./studio-services.mjs";
-import { adminActions, adminAction, requirePermission, audit } from "./admin-access.mjs";
+import { adminActions, adminAction, requirePermission, requireSuper, audit } from "./admin-access.mjs";
+import { rulesActions, rulesAction } from "./firebase-rules-admin.mjs";
 
 // Parse only server-side configuration. Vercel and dotenv can preserve
 // escaped newlines differently when pasting a multi-line service key.
@@ -46,7 +47,7 @@ function configuration() {
   };
 }
 
-let db, auth, FieldValue, connecting;
+let db, auth, FieldValue, rulesCredential, connecting;
 async function initializeStore() {
   const key = configuration();
   const [appModule, authModule, firestoreModule] = await Promise.all([
@@ -72,6 +73,7 @@ async function initializeStore() {
     const app =
       appModule.getApps().find((a) => a.name === "velora") || appModule.initializeApp(options, "velora");
     auth = authModule.getAuth(app);
+    rulesCredential = key ? app.options.credential : null;
     FieldValue = firestoreModule.FieldValue;
     db = firestoreModule.initializeFirestore(app, { preferRest: Boolean(key) });
   } catch (error) {
@@ -372,12 +374,18 @@ async function orderAction(data, uid) {
 }
 async function storeAction(d, token, ip) {
   const uid = token?.uid;
-  const privileged = d.action === "studioInvoiceIssue" || cmsActions.has(d.action) || financeActions.has(d.action) || ["studioReturns","studioResolveReturn"].includes(d.action) || studioActions.has(d.action) || adminActions.has(d.action) || ["manage","deleteOrder"].includes(d.action) ||
+  const privileged = rulesActions.has(d.action) || d.action === "studioInvoiceIssue" || cmsActions.has(d.action) || financeActions.has(d.action) || ["studioReturns","studioResolveReturn"].includes(d.action) || studioActions.has(d.action) || adminActions.has(d.action) || ["manage","deleteOrder"].includes(d.action) ||
     (newsletterActions.has(d.action) && d.action !== "unsubscribe");
   if (privileged && !token?.email_verified)
     throw new HttpsError("permission-denied", "Verify your administrator email before using Studio.");
   if (uid && (await ref("users", uid).get()).data()?.archived)
     throw new HttpsError("permission-denied", "Account access is disabled.");
+  if (rulesActions.has(d.action)) {
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in to continue.");
+    requireSuper((await ref("users",uid).get()).data());
+    await limit(uid+":"+d.action, d.action === "rulesGet" ? 30 : d.action === "rulesValidate" ? 10 : 3);
+    return rulesAction(d,uid,{db,ref,stamp,token,credential:rulesCredential});
+  }
   if (invoiceActions.has(d.action)) {
     if (!uid) throw new HttpsError("unauthenticated","Sign in to continue.");
     await limit(uid+":"+d.action,60);

@@ -24,7 +24,7 @@ export async function withMfa(task) {
     });
   }
 }
-async function reauthenticate() {
+export async function reauthenticate() {
   const user=auth.currentUser;
   if(!user)throw Error('Sign in again.');
   if(!user.providerData.some(p=>p.providerId==='password'))

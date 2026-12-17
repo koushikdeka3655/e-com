@@ -776,3 +776,16 @@ test("Super Admin has unified store navigation on desktop and mobile", async ({p
   await expect(page.getByRole("heading", {name:"Super Admin Overview"})).toBeVisible();
   await fits(page, "Super Admin navigation");
 });
+
+test("Super Admin can validate a Firestore rules draft on mobile", async ({page}) => {
+  await start(page,390,"super_admin");
+  await page.goto("/admin/firebase-rules");
+  await expect(page.locator("#rules-source")).toHaveValue(/rules_version/);
+  await expect(page.locator("#publish-rules")).toBeDisabled();
+  await page.locator("#validate-rules").click();
+  await expect(page.locator("#rules-result")).toContainText("Validation passed");
+  await expect(page.locator("#publish-rules")).toBeEnabled();
+  await page.locator("#rules-source").fill("changed draft");
+  await expect(page.locator("#publish-rules")).toBeDisabled();
+  await fits(page,"Firebase Rules editor");
+});

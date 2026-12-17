@@ -158,6 +158,7 @@ try {
   assert.ok((await b.invoke({action:"adminDashboard"})).orders >= 1);
   await assert.rejects(b.invoke({action:"adminWrite",group:"products",operation:"update",id:pid,data:{archived:true}}), {code:"PERMISSION_DENIED"});
   await assert.rejects(b.invoke({action:"adminListStaff"}), {code:"PERMISSION_DENIED"});
+  await assert.rejects(b.invoke({action:"rulesGet"}), {code:"PERMISSION_DENIED"});
   await assert.rejects(updateDoc(doc(b.client,"products",pid),{stock:100}), {code:"permission-denied"});
   await db.doc("users/" + b.uid).update({permissions:["dashboard","payments","orders","products"]});
   assert.ok((await b.invoke({action:"adminListStores"})).some(s=>s.id==="velora"));
@@ -265,6 +266,7 @@ try {
   assert.equal((await db.doc("orders/" + stale.id).get()).exists, false);
   console.log("PASS admin-only product deletion, preserved payments and stale-cart rejection");
   await db.doc("users/" + b.uid).update({role:"super_admin"});
+  await assert.rejects(b.invoke({action:"rulesGet"}), {code:"FAILED_PRECONDITION"});
   const storeName = "Store " + crypto.randomUUID();
   const store = await b.invoke({action:"adminStoreWrite",name:storeName});
   assert.ok((await b.invoke({action:"adminListStores"})).some(s=>s.id===store.id && s.name===storeName));

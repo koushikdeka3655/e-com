@@ -128,7 +128,7 @@ async function storeRequest(action, data, user, onPercent) {
     if (token) xhr.setRequestHeader("Authorization", "Bearer " + token);
     xhr.setRequestHeader("Content-Type", "application/json");
     xhr.responseType = "json";
-    xhr.timeout = action === "proof" ? 150000 : 60000;
+    xhr.timeout = ["proof","rulesPublish","rulesRollback"].includes(action) ? 150000 : action === "rulesValidate" ? 90000 : 60000;
     xhr.onerror = () => fail("Could not reach the store. Check your internet connection.");
     xhr.onabort = () => fail("The request was interrupted.");
     xhr.ontimeout = () => fail("The store took too long to respond.");
