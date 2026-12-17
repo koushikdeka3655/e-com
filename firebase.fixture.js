@@ -1,5 +1,6 @@
 // Tests only. This module is substituted for the Firebase client by Playwright.
 import { quote } from "./commerce.js";
+import { metrics, dateRange } from "./studio-metrics.js";
 export const db = {},
   auth = {};
 const user = { uid: "test", email: "shopper@example.test" };
@@ -153,6 +154,22 @@ export async function receiptUrl(order) {
 let fixtureGmail = "";
 export async function call(action, d) {
   if (sessionStorage.getItem("fail")) throw Error("Service unavailable.");
+  if (action === "studioAnalytics") {
+    const all=g=>Object.entries(docs[g] || {}).map(([id,x])=>({...x,id}));
+    return metrics(all("orders"),all("products"),all("users"),dateRange(d?.range,d?.from,d?.to));
+  }
+  if (action === "studioSecurity") return [];
+  if (action === "studioCMSGet") return {content:{logo:"",favicon:"",footer:"",navigation:[],pages:[],sections:["categories","new","trending","bestSeller","banner","curated","limited","featured","story","shopLook","reviews"],heroSlides:[],announcement:"",bannerText:"",bannerImage:"",seoTitle:"",seoDescription:""},version:0,hasDraft:false};
+  if (action === "studioMediaList") return [];
+  if (action === "studioFinance" || action === "studioFinanceExport") return {gross:0,discount:0,netSales:0,gst:0,shipping:0,refunds:0,cost:null,expenses:[],expenseTotal:0,expensesReconciled:false,grossProfit:null,netProfit:null,hsn:[],transactions:[]};
+  if (action === "studioReturns" || action === "studioOrderNotes") return [];
+  if (action === "studioRoles" || action === "adminDraftList") return [];
+  if (action === "adminProductCost") return {costPrice:null};
+  if (action === "studioInventory") return Object.entries(docs.products).map(([id,p])=>({...p,id}));
+  if (action === "studioStockHistory") return [];
+  if (action === "studioNotifications") return {events:[],muted:[]};
+  if (action === "studioSearch") return [];
+  if (action === "adminDraftSave" || action === "adminDraftPublish") return {ok:true,id:d.id || "draft"};
   if (action.startsWith("admin")) {
     if (!["admin","super_admin"].includes(docs.users.test.role)) throw Error("Administrator access required.");
     if (action === "adminDashboard") {

@@ -33,6 +33,8 @@ async function catalog(group) {
       "categorySlug",
       "productIds",
       "archived",
+      "seoTitle",
+      "seoDescription",
     ])
       query.append("mask.fieldPaths", k);
     const res = await fetch(endpoint + group + "?" + query, { signal: AbortSignal.timeout(12000) });

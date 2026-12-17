@@ -1,7 +1,7 @@
 // Run only against a disposable demo project. No production credentials required.
 import { initializeApp, deleteApp } from "firebase/app";
 import { getFirestore, connectFirestoreEmulator, doc, setDoc, updateDoc, getDoc, runTransaction } from "firebase/firestore";
-import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword } from "firebase/auth";
+import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword, signInWithEmailAndPassword } from "firebase/auth";
 import { initializeApp as initAdmin } from "firebase-admin/app";
 import { getFirestore as adminDb } from "firebase-admin/firestore";
 import { getAuth as adminAuth } from "firebase-admin/auth";
@@ -38,7 +38,8 @@ async function customer() {
   const client = getFirestore(app);
   connectFirestoreEmulator(client, "127.0.0.1", 8180);
   const email = id + "@example.test";
-  const { user } = await createUserWithEmailAndPassword(auth, email, crypto.randomUUID());
+  const password=crypto.randomUUID();
+  let { user } = await createUserWithEmailAndPassword(auth, email, password);
   const { uid } = user;
   const profile = doc(client, "users", uid);
   const data = { uid, email, name: "Test", role: "customer", addresses: [] };
@@ -49,6 +50,7 @@ async function customer() {
   return {
     uid,
     client,
+    signIn: async () => { ({user}=await signInWithEmailAndPassword(auth,email,password)); },
     verify: async () => {
       await adminAuth().updateUser(uid, {emailVerified:true});
       await user.getIdToken(true);
@@ -190,7 +192,9 @@ try {
   assert.equal(verified.paymentStatus, "Payment Verified");
   assert.equal(verified.utrNumber, utr.toUpperCase());
   assert.equal(verified.paymentReviewedBy, b.uid);
-  await b.invoke({ action: "manage", id: order.id, status: "Delivered" });
+  await assert.rejects(b.invoke({action:"manage",id:order.id,status:"Delivered"}),/next status/);
+  for (const status of ["Packed","Shipped","Out for delivery","Delivered"])
+    await b.invoke({action:"manage",id:order.id,status});
   await a.invoke({ action: "review", id: order.id, productId: pid, comment: "Test review", rating: 4 });
   console.log("PASS rejection and resubmission, stale decision, approval, delivery and verified review");
 
@@ -211,7 +215,8 @@ try {
   await assert.rejects(a.invoke({ ...proof, id: cod.id }), /not awaiting/);
   const collect = { action: "manage", id: cod.id, decision: "Collected" };
   await assert.rejects(b.invoke(collect), /delivered/);
-  await b.invoke({ action: "manage", id: cod.id, status: "Delivered" });
+  for (const status of ["Confirmed","Processing","Packed","Shipped","Out for delivery","Delivered"])
+    await b.invoke({action:"manage",id:cod.id,status});
   await assert.rejects(a.invoke(collect), { code: "PERMISSION_DENIED" });
   await b.invoke(collect);
   await assert.rejects(b.invoke(collect), /unpaid/);
@@ -288,6 +293,65 @@ try {
   assert.ok((await b.invoke({action:"adminAudit"})).some(e=>e.action==="admin.permissions"));
   assert.ok((await b.invoke({action:"adminAudit"})).some(e=>e.action==="adminListStaff" && e.actor===b.uid));
   console.log("PASS super admin grants, scoped permissions, customer access and audit");
+  const role=await b.invoke({action:"studioSaveRole",name:"Test inventory",permissions:["inventory.view","inventory.edit"],confirm:true});
+  assert.ok((await b.invoke({action:"studioRoles"})).some(r=>r.id===role.id));
+  await b.invoke({action:"adminManageStaff",id:newUid,roleId:role.id,permissions:[],confirm:true});
+  assert.deepEqual((await db.doc("users/"+newUid).get()).data().permissions,["inventory.view","inventory.edit"]);
+  await assert.rejects(b.invoke({action:"studioDeleteRole",id:role.id,confirm:true}),/Reassign/);
+  await b.invoke({action:"adminManageStaff",id:newUid,permissions:[],remove:true,confirm:true});
+  await b.invoke({action:"studioDeleteRole",id:role.id,confirm:true});
+  const inventory=await b.invoke({action:"studioInventory"});
+  assert.ok(inventory.some(p=>p.id===product.id));
+  await b.invoke({action:"studioAdjustStock",id:product.id,expected:3,stock:5,reason:"Counted stock",confirm:true});
+  await assert.rejects(b.invoke({action:"studioAdjustStock",id:product.id,expected:3,stock:4,reason:"Stale count",confirm:true}),/Stock changed/);
+  assert.ok((await b.invoke({action:"studioStockHistory"})).some(x=>x.productId===product.id));
+  const draft=await b.invoke({action:"adminDraftSave",productId:product.id,expectedStock:5,confirm:true,
+    data:{title:"Draft title",slug:"draft-test",categorySlug,price:110,stock:5,costPrice:45}});
+  assert.notEqual((await db.doc("products/"+product.id).get()).data().title,"Draft title");
+  await b.invoke({action:"adminDraftPublish",id:draft.id,confirm:true});
+  const published=(await db.doc("products/"+product.id).get()).data();
+  assert.equal(published.title,"Draft title"); assert.equal(published.costPrice,undefined);
+  assert.equal((await db.doc("_productCosts/"+product.id).get()).data().costPrice,45);
+  await assert.rejects(getDoc(doc(b.client,"_productCosts",product.id)),{code:"permission-denied"});
+  await a.signIn();
+  await a.verify();
+  const analytics=await b.invoke({action:"studioAnalytics",range:"last30"});
+  assert.ok(analytics.current.orders>0);
+  await assert.rejects(a.invoke({action:"studioAnalytics",range:"last30"}),{code:"PERMISSION_DENIED"});
+  await b.invoke({action:"studioBulkProducts",confirm:true,rows:[{id:product.id,expectedStock:5,expectedPrice:110,
+    data:{title:"Bulk title",categorySlug,price:120,stock:6}}]});
+  assert.equal((await db.doc("products/"+product.id).get()).data().stock,6);
+  console.log("PASS private drafts, cost isolation, granular roles, inventory, analytics and bulk import");
+  await db.doc("settings/store").set({gstin:"27ABCDE1234F1Z5",businessState:"Maharashtra",businessAddress:"Test business address",storeName:"VELORA"},{merge:true});
+  const inv=await b.invoke({action:"studioInvoiceIssue",id:order.id,placeOfSupply:"Maharashtra",hsns:["6109"],confirm:true});
+  assert.ok(inv.number.startsWith("VL/"));
+  const invoice=(await a.invoke({action:"studioInvoiceRead",id:order.id})).invoice;
+  assert.equal(invoice.tax.cgst+invoice.tax.sgst+invoice.tax.igst+invoice.tax.utgst,invoice.gst);
+  await assert.rejects(b.invoke({action:"studioInvoiceIssue",id:order.id,placeOfSupply:"Maharashtra",hsns:["6109"],confirm:true}),/already issued/);
+  await a.invoke({action:"requestReturn",id:order.id,reason:"Size does not fit",confirm:true});
+  await assert.rejects(a.invoke({action:"studioReturns"}),{code:"PERMISSION_DENIED"});
+  await b.invoke({action:"studioResolveReturn",id:order.id,state:"Approved",reason:"Approved by store",confirm:true});
+  await b.invoke({action:"studioResolveReturn",id:order.id,state:"Received",reason:"Received and inspected",restock:false,confirm:true});
+  assert.equal((await db.doc("orders/"+order.id).get()).data().status,"Returned");
+  await b.invoke({action:"studioAddOrderNote",id:order.id,note:"Internal test note"});
+  assert.equal((await b.invoke({action:"studioOrderNotes",id:order.id})).length,1);
+  const today=new Date(Date.now()+19800000).toISOString().slice(0,10);
+  const expense=await b.invoke({action:"studioSaveExpense",name:"Courier expense",category:"Shipping",amount:50,date:today,confirm:true});
+  await b.invoke({action:"studioCloseExpenses",range:"today",confirm:true});
+  let finance=await b.invoke({action:"studioFinance",range:"today"});
+  assert.equal(finance.expenseTotal,50); assert.equal(finance.expensesReconciled,true);
+  await b.invoke({action:"studioDeleteExpense",id:expense.id,confirm:true});
+  finance=await b.invoke({action:"studioFinance",range:"today"});
+  assert.equal(finance.expensesReconciled,false);
+  const cms=await b.invoke({action:"studioCMSGet"});
+  await b.invoke({action:"studioCMSSave",version:cms.version,content:{...cms.content,announcement:"Test announcement"},confirm:true});
+  await b.invoke({action:"studioCMSPublish",version:cms.version,confirm:true});
+  assert.equal((await db.doc("settings/store").get()).data().announcement,"Test announcement");
+  const media=await b.invoke({action:"studioMediaSave",name:"Test image",url:"https://example.test/image.webp",confirm:true});
+  await b.invoke({action:"studioMediaDelete",id:media.id,confirm:true});
+  console.log("PASS return workflow, invoices, private notes, finance reconciliation, CMS and media");
+
+
 } finally {
   await Promise.all(apps.map(deleteApp));
   await db.terminate();

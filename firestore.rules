@@ -8,7 +8,7 @@ service cloud.firestore {
     function staff() { return active() && request.auth.token.get('email_verified', false) && profile().role in ['admin','super_admin']; }
     function can(p) {
       return staff() && (profile().role == 'super_admin' ||
-        !('permissions' in profile()) || (profile().permissions is list && p in profile().permissions));
+        !('permissions' in profile()) || (profile().permissions is list && (p in profile().permissions || p + '.view' in profile().permissions)));
     }
     function validProfile() {
       let u = request.resource.data;

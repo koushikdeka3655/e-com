@@ -873,3 +873,10 @@ td button {
     display: none;
   }
 }
+.store-logo { max-width: min(180px,100%); max-height: 48px; object-fit: contain; }
+@media print {
+  body.printing-invoice * { visibility: hidden !important; }
+  body.printing-invoice #print-invoice, body.printing-invoice #print-invoice * { visibility: visible !important; }
+  body.printing-invoice #overlay { position: static; display: block; max-height: none; max-width: none; width: 100%; border: 0; overflow: visible; }
+  body.printing-invoice #print-invoice { position: absolute; left: 0; top: 0; width: 100%; color: black; background: white; }
+}

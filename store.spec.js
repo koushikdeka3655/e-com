@@ -229,7 +229,7 @@ test("mobile admin, protected customer route and product edit", async ({ page })
   await expect(page.locator("#prod-form")).toBeVisible();
   await fits(page, "product modal");
   await page.locator("#prod-form input[name=stock]").fill("2");
-  await page.locator("#prod-form button[type=submit]").click();
+  await page.locator("#prod-form").getByRole("button", {name:"Save changes"}).click();
   await expect(page.locator("dialog")).toBeHidden();
   await expect(page.locator("tbody tr:first-child td").nth(3)).toHaveText("2");
 });
@@ -551,9 +551,12 @@ test("COD revenue requires explicit collection after delivery", async ({ page })
   const manage = page.locator('[data-edit-prod="' + id + '"]');
   await manage.click();
   await expect(page.locator("#cash-collected, #bank-credit, #receipt-preview")).toHaveCount(0);
-  await page.locator("#shipment [name=status]").selectOption("Delivered");
-  await page.locator("#shipment button[type=submit]").click();
-  await expect(page.locator("dialog")).toBeHidden();
+  for (const status of ["Confirmed","Processing","Packed","Shipped","Out for delivery","Delivered"]) {
+    await page.locator("#shipment [name=status]").selectOption(status);
+    await page.locator("#shipment button[type=submit]").click();
+    await expect(page.locator("dialog")).toBeHidden();
+    if(status!=="Delivered") await manage.click();
+  }
   await openStudioMenu(page);
   await page.locator(".admin-sidebar a[href='/admin']").click();
   await expect(page.locator(".metrics strong").first()).toHaveText("₹0");
@@ -654,13 +657,13 @@ test("admin rejects ad links and accepts direct product images", async ({ page }
   await page.locator('[data-edit-prod="p0"]').click();
   const form = page.locator("#prod-form");
   await form.locator('[name="urls"]').fill("https://www.google.com/aclk?adurl=example");
-  await form.locator('[type="submit"]').click();
+  await form.getByRole('button',{name:'Save changes'}).click();
   await expect(form.getByRole("alert")).toContainText("direct image link");
   await page.route("https://images.example.test/kurta.jpg", (route) =>
     route.fulfill({ path: "portrait.webp", contentType: "image/webp" }),
   );
   await form.locator('[name="urls"]').fill("https://images.example.test/kurta.jpg");
-  await form.locator('[type="submit"]').click();
+  await form.getByRole('button',{name:'Save changes'}).click();
   await expect(page.getByRole("dialog")).toBeHidden();
 });
 
@@ -757,23 +760,19 @@ test("restricted admin cannot open other sections", async ({page}) => {
   await expect(page.getByText("Your account does not have permission to view this page.")).toBeVisible();
 });
 
-test("Super Admin console separates store operations on desktop and mobile", async ({page}) => {
+test("Super Admin has unified store navigation on desktop and mobile", async ({page}) => {
   await start(page, 390, "super_admin");
   await page.goto("/admin");
   await expect(page.getByRole("heading", {name:"Super Admin Overview"})).toBeVisible();
-  await expect(page.locator(".super-console .admin-sidebar a")).toHaveCount(3);
-  await expect(page.locator('.admin-sidebar a[href*="/products"]')).toHaveCount(0);
-  await expect(page.locator("[data-delete-order]")).toHaveCount(0);
-  await page.getByRole("link", {name:/Open store workspace/}).click();
-  await expect(page.locator(".store-workspace")).toBeVisible();
   await openStudioMenu(page);
+  await expect(page.locator('.admin-sidebar a[href="/admin/store/products"]')).toBeVisible();
   await page.locator('.admin-sidebar a[href="/admin/store/products"]').click();
   await expect(page.getByRole("heading", {name:"Products",exact:true})).toBeVisible();
-  await expect(page.locator('.admin-sidebar a[href="/admin/admins"]')).toHaveCount(0);
   await openStudioMenu(page);
-  await page.getByRole("link", {name:/Super Admin console/}).click();
-  await expect(page.getByRole("heading", {name:"Super Admin Overview"})).toBeVisible();
+  await page.locator('.admin-sidebar a[href="/admin/store/inventory"]').click();
+  await expect(page.getByRole("heading", {name:"Inventory",exact:true})).toBeVisible();
   await page.setViewportSize({width:1280,height:820});
-  await expect(page.locator(".super-console .admin-sidebar a")).toHaveCount(3);
-  await fits(page, "Super Admin console");
+  await page.locator('.admin-sidebar a[href="/admin"]').click();
+  await expect(page.getByRole("heading", {name:"Super Admin Overview"})).toBeVisible();
+  await fits(page, "Super Admin navigation");
 });

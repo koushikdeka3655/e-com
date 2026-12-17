@@ -3,21 +3,58 @@
 ## Secure Super Admin Studio
 
 Studio is available at `/admin`. Verified Firebase email accounts with an active
-`admin` or `super_admin` profile can enter. Super administrators see a separate
-owner console with read-only metrics, staff management and the audit log.
-**Open store workspace** opens operational tools at `/admin/store`. The console
-does not display the store operations menu. Regular administrators see their
-assigned store sections at `/admin` and cannot access the owner console's staff
-or audit pages. Existing `admin` profiles without a permissions array retain
-operational access until a super administrator assigns permissions.
+`admin` or `super_admin` profile can enter. Super administrators see a unified
+sidebar for store operations, website management, finance and administration.
+Regular administrators see their assigned modules. Existing `/admin/store/*`
+links remain supported. Legacy administrators without a permission list retain
+the previous operational modules, and do not inherit new finance or security
+privileges.
 
-Studio includes sales metrics, recent orders, low-stock alerts, CSV export,
-products and images, variants, categories, curated collections, coupons, order
-and payment workflows, customer history and access, reviews, newsletters,
-homepage slides, announcements, SEO and store settings. The existing theme
-toggle also controls dark mode in Studio. Refunds are recorded after the operator
-issues them through the payment provider. This project does not transfer refund
-funds automatically.
+### Studio features
+
+- Dashboard and analytics use stored orders, customers and inventory, with IST
+  date ranges and previous-period comparisons. Revenue means verified UPI or
+  collected COD. Net sales are after discounts, before GST, shipping and refunds.
+- Products support private drafts, publishing, duplication, archiving, images,
+  SKU/HSN, optional cost, variant stock and prices, CSV import/export and
+  optimistic stock checks. Product cost is stored in private documents.
+- Stock adjustments and order reservations/restorations use transactions and
+  record movements. Return requests are approved or rejected by staff. Received
+  items are restocked only when the operator confirms resale suitability.
+- Order transitions proceed in sequence. Internal notes are private. Refunds
+  record an externally completed refund and do not transfer money.
+- Customers can request a full return from a delivered order. Customer segments
+  use order count. Lifetime value includes recorded verified/collected totals
+  excluding cancelled and refunded orders.
+- Coupons support percentage, fixed, shipping, product/category scope, first
+  order and usage limits. Usage is counted at placement, including orders later
+  cancelled. When both scopes are supplied, both must match.
+- Website Editor saves private drafts, supports section ordering, previews in
+  a separate local browser tab and publishes explicitly. Preview updates are
+  browser-local. Media Library stores compressed images or HTTPS references.
+- Finance records expenses and reconciliations, transaction and HSN reports.
+  Estimated net profit is available only with complete historical costs,
+  reconciled expenses and no refunds in the selected period. Currency is INR.
+- Tax invoices require seller GSTIN, registered state/address, HSN codes,
+  confirmed place of supply and a paid dispatched order. The operator must
+  verify applicable tax treatment with their accountant. The checkout uses
+  configured product GST rates, falling back to the store rate. Invoice tax
+  splits use the recorded GST and the operator-confirmed place of supply.
+- Role permissions cover view/create/edit/delete/export. Custom role changes
+  propagate to assigned administrators. Super administrator grants remain an
+  offline trusted operation. Administrative mutations and sensitive reads are
+  audited. The security page can revoke regular administrator sessions.
+- TOTP enrollment and sign-in challenges are available when Firebase Identity
+  Platform multi-factor support is enabled for the project. Enabling that
+  service may require a paid plan. No billing upgrade is performed by this app.
+  Firebase Authentication applies provider-side sign-in protections and quotas.
+
+Reports and imports are bounded for this Firestore-based store. Analytics and
+customer reports reject datasets above 10,000 records. For larger stores,
+introduce indexed aggregates and a reporting pipeline before raising limits.
+The notification center polls every minute while visible. CSV imports accept
+up to 100 rows and require an explicit preview and confirmation. Back up
+Firestore before deploying or making bulk changes.
 
 ### Deployment and first super administrator
 
@@ -56,10 +93,10 @@ funds automatically.
    JSON value. Restrict file access and remove the temporary file securely after
    use. Never run the bootstrap script in a build. The script only grants the
    super role to the explicitly confirmed account.
-7. Sign out and back in, then open `/admin`. Under **Admin accounts**, add an
+7. Sign out and back in, then open `/admin`. Under **Admin Users**, add an
    administrator by email and select permissions. New accounts can set their
    password through **Forgot password** and must verify their email. Check
-   **Audit log**, a product update, and the storefront before accepting orders.
+   **Activity Logs**, a product update, and the storefront before accepting orders.
 
 ### Verification
 
@@ -75,7 +112,8 @@ The ignore rules exclude generated folders and common secret files.
 
 ```powershell
 git status --short
-git add -A
+git add -u
+# Add reviewed new source files explicitly before committing.
 git diff --cached --stat
 git commit -m "Add secure VELORA Super Admin Studio"
 git push origin HEAD

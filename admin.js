@@ -35,6 +35,16 @@ import { can, isStaff } from "./admin-permissions.js";
 import { dashboardView, staffView, bindStaff, auditView, customerDetails, customerAccess } from "./studio-extra.js";
 import { fields, stages } from "./commerce.js";
 import { campaignPage, bindCampaigns } from "./newsletter-admin.js";
+import { securityPage } from "./studio-auth.js";
+import { showInvoice, issueInvoice } from "./studio-invoice.js";
+import { cmsPage, mediaPage } from "./studio-cms.js";
+import { financePage } from "./studio-finance.js";
+import { returnsPage, orderNotes } from "./studio-returns.js";
+import { exportProducts, importProducts } from "./studio-bulk.js";
+import { downloadCsv } from "./studio-csv.js";
+import { variantFields, bindVariants, readVariants } from "./studio-product.js";
+import { canAction } from "./admin-permissions.js";
+import { analyticsPage, inventoryPage, rolesPage, notificationsPage, bindGlobalSearch } from "./studio-premium.js";
 import { storePath, studioRoute } from "./studio-routes.js";
 import "./admin.css";
 
@@ -56,12 +66,14 @@ const pages = {
   admins: "Admin accounts",
   audit: "Audit log",
   super: "Super Admin Overview",
+  security: "Security", cms: "Website Editor", media: "Media Library", finance: "Transactions", reports: "Reports", returns: "Returns & Refunds", analytics: "Analytics", inventory: "Inventory", notifications: "Notifications", roles: "Roles & Permissions",
 };
 const pagePermission = { overview:"dashboard", products:"products", categories:"categories", collections:"collections", orders:"orders",
   payments:"payments", customers:"customers", newsletter:"newsletter", campaigns:"campaigns", coupons:"coupons",
-  reviews:"reviews", content:"content", settings:"settings", reset:"content" };
-const allowedPage = page => ["admins","audit"].includes(page) ? s.profile?.role === "super_admin" && isStaff(s.profile)
-  : can(s.profile,pagePermission[page]) && (page !== "reset" || (can(s.profile,"products") && can(s.profile,"categories") && can(s.profile,"collections")));
+  reviews:"reviews", content:"content", settings:"settings", reset:"content",
+  cms:"content",media:"media",finance:"finance",reports:"reports",returns:"returns",analytics:"dashboard",inventory:"inventory",notifications:"notifications" };
+const allowedPage = page => ["admins","audit","roles","security"].includes(page) ? s.profile?.role === "super_admin" && isStaff(s.profile)
+  : can(s.profile,pagePermission[page]) && (page !== "reports" || can(s.profile,"finance")) && (page !== "reset" || (can(s.profile,"products") && can(s.profile,"categories") && can(s.profile,"collections")));
 const write = (group, operation, id, data, extra = {}) => call("adminWrite", {group,operation,id,data,...extra});
 const statuses = ["Pending", ...stages, "Cancelled", "Refunded"];
 const tags = {
@@ -201,6 +213,11 @@ function settings(content) {
       .map(([k, t]) => check("section-" + k, t, !st.hiddenSections?.includes(k)))
       .join("")}</div>`
       : `
+    <h2>Business details</h2><div class="fields">${input("storeName","Store name",st.storeName || "VELORA")}
+    ${input("gstin","GSTIN",st.gstin,'maxlength="15"')}
+    ${input("businessState","Registered state or territory",st.businessState)}
+    ${area("businessAddress","Registered business address",st.businessAddress)}
+    ${check("maintenanceMode","Pause storefront checkout",!!st.maintenanceMode)}</div>
     <h2>Payments & delivery</h2><div class="fields">${input("upiId", "Public UPI ID", st.upiId, 'maxlength=100 pattern="[a-zA-Z0-9._\\-]+@[a-zA-Z0-9.\\-]+"')}
     ${input("merchantName", "Merchant name on UPI", st.merchantName || st.storeName || "VELORA", "maxlength=100")}
     ${check("codEnabled", "Cash on delivery", st.codEnabled !== false)}${number("shippingCharge", "Standard delivery (₹)", st.shippingCharge ?? 99)}
@@ -241,6 +258,8 @@ function bindSettings(content) {
         d.pincodes = list(d.pincodes);
         if (d.pincodes.some((x) => !/^[1-9]\d{5}$/.test(x))) throw Error("Check your PIN codes.");
         d.codEnabled = !!d.codEnabled;
+        d.maintenanceMode=!!d.maintenanceMode;
+        if(d.maintenanceMode && !s.store.maintenanceMode && !confirm("Pause checkout for customers?")) return;
         d.merchantName = d.merchantName.trim();
         if (d.upiId && !d.merchantName) throw Error("Enter the merchant name registered with UPI.");
         if (!d.codEnabled && !d.upiId) throw Error("Enable a payment method.");
@@ -323,7 +342,11 @@ async function checkImageLink(value) {
     image.src = url.href;
   });
 }
-function editor(type, x = {}) {
+async function editor(type, x = {}, draft = null) {
+  if (type === "products" && x.id && !draft && !Object.hasOwn(x,"costPrice")) {
+    try { x={...x,...await call("adminProductCost",{id:x.id})}; }
+    catch(e) { toast(e.message); return; }
+  }
   const isProduct = type === "products",
     isCat = type === "categories", isCollection = type === "collections";
   const old = x.images || (x.image ? [x.image] : []);
@@ -342,8 +365,15 @@ function editor(type, x = {}) {
       x.categorySlug,
       "required",
     )}
-    ${number("price", "Price (₹)", x.price, 10000000, 1)}${number("discountPercent", "Discount (%)", x.discountPercent, 99)}
+    ${number("price", "MRP / list price (₹)", x.price, 10000000, 1)}${number("discountPercent", "Discount (%)", x.discountPercent, 99)}
+    ${input("sellingPreview","Selling price (₹)", "", "readonly", "number")}
+    ${input("costPrice","Private unit cost (₹)",x.costPrice ?? "",'min="0" step="0.01"',"number")}
+    ${input("sku","SKU",x.sku,'maxlength="100"')}${input("barcode","Barcode",x.barcode,'maxlength="100"')}
+    ${input("hsn","HSN code",x.hsn,'maxlength="20"')}${input("gstPercent","GST % (blank uses store rate)",x.gstPercent ?? "",'min="0" max="100" step="0.01"',"number")}
+    ${number("lowStockThreshold","Low-stock threshold",x.lowStockThreshold ?? 5)}
     ${number("stock", "Stock", x.stock)}${["variants", "sizes", "colors"].map((k) => input(k, k + " (comma separated)", escList(x[k]))).join("")}</div>
+    ${variantFields(x)}
+    ${input("seoTitle","SEO title",x.seoTitle,'maxlength="150"')}${area("seoDescription","SEO description",x.seoDescription)}
     ${area("description", "Description", x.description)}${area("specifications", "Specifications", x.specifications)}
     ${area("care", "Material & care", x.care)}${area("sizeGuide", "Size guide", x.sizeGuide)}
     ${input("videoUrl", "Product video HTTPS URL (optional)", x.videoUrl, "", "url")}
@@ -360,13 +390,21 @@ function editor(type, x = {}) {
           : input("code", "Code", x.code, "required maxlength=40") +
             number("discountPercent", "Percentage", x.discountPercent ?? 10, 100, 1) +
             number("minimum", "Minimum spend", x.minimum) +
+            select("type","Discount type",[["percentage","Percentage"],["fixed","Fixed amount"],["freeShipping","Free shipping"]],x.type || "percentage") +
+            input("amount","Fixed amount (₹)",x.amount ?? 0,'min="0" step="0.01"',"number") +
+            number("usageLimit","Usage limit (0 means unlimited)",x.usageLimit || 0) +
+            check("firstOrderOnly","First order only",x.firstOrderOnly) +
+            input("productIds","Eligible product IDs, comma separated",escList(x.productIds)) +
+            input("categorySlugs","Eligible category slugs, comma separated",escList(x.categorySlugs)) +
             input("expires", "Expiry (India)", x.expires, "", "date") +
             check("active", "Active", x.active ?? true)
-    }${submit}</form>`,
+    }${isProduct ? '<button type="submit" class="btn outline" data-draft>Save draft</button>' : ''}${submit}</form>`,
   );
   const form = $("#prod-form");
+  if (isProduct) bindVariants(form);
   form.onsubmit = (e) => {
     e.preventDefault();
+    const saveDraft=!!e.submitter?.hasAttribute("data-draft");
     busy(form, async (d) => {
       let data = {};
       if (isCollection) {
@@ -399,6 +437,11 @@ function editor(type, x = {}) {
           data.slug = x.slug || slug(data.title) + "-" + crypto.randomUUID().slice(0, 6);
           for (const k of ["price", "discountPercent", "stock"]) data[k] = Number(d[k]);
           for (const k of ["variants", "sizes", "colors"]) data[k] = list(d[k]);
+          for (const k of ["sku","barcode","hsn","seoTitle","seoDescription"]) data[k]=d[k].trim();
+          data.gstPercent=d.gstPercent==="" ? null : Number(d.gstPercent); data.lowStockThreshold=Number(d.lowStockThreshold);
+          data.costPrice=d.costPrice==="" ? null : Number(d.costPrice);
+          data.stockVariants=readVariants(form,data);
+          if (data.stockVariants.length) data.stock=data.stockVariants.reduce((n,v)=>n+v.stock,0);
           for (const k in tags) data[k] = !!d[k];
         } else {
           if (images.length > 1) throw Error("Use one image for a category.");
@@ -408,17 +451,23 @@ function editor(type, x = {}) {
         }
       } else {
         data = {
-          ...d,
-          code: d.code.trim().toUpperCase(),
-          active: !!d.active,
-          discountPercent: Number(d.discountPercent),
-          minimum: Number(d.minimum),
+          code: d.code.trim().toUpperCase(),active:!!d.active,type:d.type,amount:Number(d.amount),
+          firstOrderOnly:!!d.firstOrderOnly,usageLimit:Number(d.usageLimit),
+          productIds:list(d.productIds),categorySlugs:list(d.categorySlugs),expires:d.expires,
+          discountPercent:Number(d.discountPercent),minimum:Number(d.minimum),
         };
         if (!/^[\w-]{1,40}$/.test(data.code)) throw Error("Use letters, numbers, hyphens or underscores.");
         if ((await fetchAll(type)).some((c) => c.id !== x.id && c.code === data.code))
           throw Error("This coupon exists.");
       }
-      await write(type, x.id ? "update" : "create", x.id, data,
+      if (isProduct && saveDraft) {
+        if (!confirm("Save this product as a private draft?")) return;
+        await call("adminDraftSave",{id:draft?.id,productId:x.id,data,expectedStock:draft ? draft.expectedStock : x.stock,confirm:true});
+      } else if (isProduct && draft) {
+        if (!confirm("Publish these changes to the storefront?")) return;
+        const saved=await call("adminDraftSave",{id:draft.id,productId:x.id,data,expectedStock:draft ? draft.expectedStock : x.stock,confirm:true});
+        await call("adminDraftPublish",{id:saved.id,confirm:true});
+      } else await write(type, x.id ? "update" : "create", x.id, data,
         x.id && isProduct ? {expected:{stock:x.stock}} : {});
       close();
       refresh();
@@ -492,7 +541,11 @@ function paymentList(orders) {
       <div><strong>${esc(o.shippingAddress?.fullName || o.userEmail)}</strong>
         <small>${esc(o.id)}</small><small>${esc(o.shippingAddress?.phone)}</small>
       </div>
-      <div><strong>${money(o.totalAmount)}</strong> · ${esc(o.paymentMethod)}
+      ${can(s.profile,"orders") ? '<button class="under" id="order-notes">Internal notes</button>' : ""}
+    <div class="row"><button class="under" id="view-invoice">View tax invoice</button>
+      ${canAction(s.profile,"finance","create") ? '<button class="under" id="issue-invoice">Issue tax invoice</button>' : ""}</div>
+    ${o.history?.length ? '<h3>Order timeline</h3>'+o.history.map(h=>'<p>'+esc(h.status)+' · '+esc(time({seconds:Math.floor(h.at/1000)}))+'</p>').join("") : ""}
+    <div><strong>${money(o.totalAmount)}</strong> · ${esc(o.paymentMethod)}
         <small>${esc(o.paymentMethod === "UPI" ? submitted(o) : o.status)}</small>
         ${o.utrNumber ? `<small>Ref. ${esc(o.utrNumber)}</small>` : ""}
       </div>
@@ -664,22 +717,27 @@ function manage(o) {
       ? ["Pending", "Cancelled"]
       : o.status === "Delivered"
         ? ["Delivered", "Refunded"]
-        : statuses;
+        : o.status === "Return Requested" ? [o.status] : o.status === "Returned" ? [o.status,"Refunded"] : statuses;
   const progression = ["Pending",...stages];
   const statusOptions = possible.filter(status => status === o.status ||
-    (status === "Refunded" && actual(o) && can(s.profile,"payments")) ||
+    (status === "Refunded" && actual(o) && canAction(s.profile,"payments","edit")) ||
     (status === "Cancelled" && !actual(o) && ["Pending","Confirmed","Processing"].includes(o.status)) ||
-    (progression.includes(status) && progression.indexOf(status) >= progression.indexOf(o.status)));
+    (progression.includes(status) && progression.indexOf(status) === progression.indexOf(o.status)+1));
+  if (!statusOptions.includes(o.status)) statusOptions.unshift(o.status);
   modal(
     "Manage order",
     `<div class="stack" data-managing="${esc(o.id)}"><strong>Order ${esc(o.id)}</strong>
     <p>${esc(o.userEmail)}<br>${esc(fields.map((k) => o.shippingAddress?.[k]).join(", "))}</p>
     <p>Billing · ${esc(typeof o.billingAddress === "string" ? o.billingAddress : fields.map((k) => o.billingAddress?.[k]).join(", "))}</p>
     ${(o.items || []).map((x) => `<div>${esc(x.title)} · ${esc(x.variant)} × ${Number(x.qty)}</div>`).join("")}
+    ${can(s.profile,"orders") ? '<button class="under" id="order-notes">Internal notes</button>' : ""}
+    <div class="row"><button class="under" id="view-invoice">View tax invoice</button>
+      ${canAction(s.profile,"finance","create") ? '<button class="under" id="issue-invoice">Issue tax invoice</button>' : ""}</div>
+    ${o.history?.length ? '<h3>Order timeline</h3>'+o.history.map(h=>'<p>'+esc(h.status)+' · '+esc(time({seconds:Math.floor(h.at/1000)}))+'</p>').join("") : ""}
     <div><strong>${money(o.totalAmount)} · ${esc(o.shippingMethod)} · ${esc(o.paymentMethod)} · ${esc(paymentStatus(o))}</strong>
     ${can(s.profile,"payments") ? `<br><button class="under" id="open-payment">${needsReview(o) ? "Review payment" : canCollect(o) ? "Record COD collection" : "View payment"}</button>` : ""}</div>
     ${
-      isClosed(o)
+      isClosed(o) || o.status==="Return Requested" || !canAction(s.profile,"orders","edit")
         ? ""
         : `<form id="shipment" class="stack">${select("status", "Order status", statusOptions, o.status)}
       ${input("carrier", "Carrier", o.carrier)}${input("trackingNumber", "Tracking number", o.trackingNumber)}
@@ -688,6 +746,9 @@ function manage(o) {
     </div>`,
   );
   if ($("#open-payment")) $("#open-payment").onclick = () => paymentDetails(o);
+  if ($("#view-invoice")) $("#view-invoice").onclick=()=>showInvoice(o.id);
+  if ($("#issue-invoice")) $("#issue-invoice").onclick=()=>issueInvoice(o);
+  if ($("#order-notes")) $("#order-notes").onclick=()=>orderNotes(o.id,canAction(s.profile,"orders","edit"));
   bindManageForm(o, $("#shipment"));
 }
 function confirmOrderDeletion(order) {
@@ -723,45 +784,46 @@ function records(page, data) {
         esc(p.categoryName),
         money(p.price),
         Number(p.stock),
-        `<div class="product-actions">${edit(p.id)}${archive(p)}
-          <button type="button" class="under" data-delete-product="${esc(p.id)}">Delete</button></div>`,
+        `<div class="product-actions">${canAction(s.profile,"products","edit") ? edit(p.id)+archive(p) : ""}
+          ${canAction(s.profile,"products","create") && canAction(s.profile,"products","edit") ? `<button type="button" class="under" data-duplicate="${esc(p.id)}">Duplicate</button>` : ""}
+          ${canAction(s.profile,"products","delete") ? `<button type="button" class="under" data-delete-product="${esc(p.id)}">Delete</button>` : ""}</div>`,
       ]),
       "product-table",
     );
   if (page === "categories")
     return table(
       ["Category", "Actions"],
-      data.map((x) => [pic(x) + esc(x.name), edit(x.id) + " " + archive(x)]),
+      data.map((x) => [pic(x) + esc(x.name), canAction(s.profile,"categories","edit") ? edit(x.id) + " " + archive(x) : "—"]),
     );
   if (page === "collections")
-    return table(["Collection","Products","Actions"],data.map(x=>[esc(x.name),Number(x.productIds?.length || 0),edit(x.id)+" "+archive(x)]));
+    return table(["Collection","Products","Actions"],data.map(x=>[esc(x.name),Number(x.productIds?.length || 0),canAction(s.profile,"collections","edit") ? edit(x.id)+" "+archive(x) : "—"]));
   if (page === "orders")
     return table(
       ["Order", "Customer", "Total", "Status", "Actions"],
       data.map((o) => [
         `<div class="order-id-actions"><span>${esc(o.id)}</span>
-          ${deleteOrderButton(o.id)}</div><small>${time(o.createdAt)}</small>`,
+          ${canAction(s.profile,"orders","delete") ? deleteOrderButton(o.id) : ""}</div><small>${time(o.createdAt)}</small>`,
         esc(o.userEmail),
         money(o.totalAmount),
         esc(o.status) + "<small>" + esc(o.paymentMethod) + " · " + esc(paymentStatus(o)) + "</small>",
-        edit(o.id, "Manage") + " " + archive(o),
+        canAction(s.profile,"orders","edit") ? edit(o.id, "Manage") + " " + archive(o) : "—",
       ]),
     );
   if (page === "customers")
     return table(
-      ["Name", "Email", "Role", "Actions"],
-      data.map((x) => [esc(x.name), esc(x.email), esc(x.role),
-        `<button class="under" data-customer="${esc(x.id)}">History</button> ${archive(x)}`]),
+      ["Name", "Email", "Segment", "Actions"],
+      data.map((x) => [esc(x.name), esc(x.email), esc(x.segment || 'No orders'),
+        `<button class="under" data-customer="${esc(x.id)}">History</button> ${canAction(s.profile,"customers","edit") ? archive(x) : ""}`]),
     );
   if (page === "coupons")
     return table(
       ["Code", "Discount", "Expires", "Active", "Actions"],
       data.map((x) => [
         esc(x.code),
-        Number(x.discountPercent) + "%",
+        x.type==="fixed" ? money(x.amount) : x.type==="freeShipping" ? "Free shipping" : Number(x.discountPercent) + "%",
         esc(x.expires),
         x.active ? "Yes" : "No",
-        edit(x.id),
+        canAction(s.profile,"coupons","edit") ? edit(x.id) : "—",
       ]),
     );
   return table(
@@ -770,7 +832,7 @@ function records(page, data) {
       esc(product(x.productId)?.title || x.productId),
       Number(x.rating),
       esc(x.comment),
-      edit(x.id, x.approved ? "Unpublish" : "Publish"),
+      canAction(s.profile,"reviews","edit") ? edit(x.id, x.approved ? "Unpublish" : "Publish") : "—",
     ]),
   );
 }
@@ -850,12 +912,23 @@ export async function admin(route) {
   let body,
     data = [],
     bind;
-  if (page === "super") {
-    const dashboard = await call("adminDashboard");
-    body = `<div class="super-console-intro"><span class="kicker">Owner console</span>
-      <p>Monitor the store and manage administrator access and audit records.</p>
-      ${link(storePath("overview", s.profile.role), "Open store workspace →", "btn")}</div>
-      <div class="stack">${dashboardView(dashboard, { readOnly: true })}</div>`;
+  if (page === "super" || page === "analytics") {
+    const result = await analyticsPage(s.profile.role);
+    body = result.body; bind = result.bind;
+  } else if (page === "cms" || page === "media") {
+    const result=await (page === "cms" ? cmsPage(s.profile) : mediaPage(s.profile)); body=result.body; bind=result.bind;
+  } else if (page === "finance" || page === "reports") {
+    const result=await financePage(s.profile); body=result.body; bind=result.bind;
+  } else if (page === "returns") {
+    const result=await returnsPage(); body=result.body; bind=result.bind;
+  } else if (page === "inventory") {
+    const result = await inventoryPage(); body = result.body; bind = result.bind;
+  } else if (page === "security") {
+    const result=await securityPage(); body=result.body; bind=result.bind;
+  } else if (page === "roles") {
+    const result = await rolesPage(); body = result.body; bind = result.bind;
+  } else if (page === "notifications") {
+    const result = await notificationsPage(s.profile.role); body = result.body; bind = result.bind;
   } else if (page === "overview") {
     let dashboard = await call("adminDashboard");
     const view = d => dashboardView(d, { manageOrders: can(s.profile, "orders") });
@@ -882,9 +955,9 @@ export async function admin(route) {
       }
     };
   } else if (page === "admins") {
-    const staff = await call("adminListStaff");
+    const [staff,roles] = await Promise.all([call("adminListStaff"),call("studioRoles")]);
     body = staffView(staff);
-    bind = () => bindStaff(staff);
+    bind = () => bindStaff(staff,roles);
   } else if (page === "audit") {
     body = auditView(await call("adminAudit"));
   } else if (page === "campaigns") {
@@ -903,35 +976,45 @@ export async function admin(route) {
     bind = () => { $("#reset-website-open").onclick = resetWebsite; };
   } else if (form) {
     body = settings(page === "content");
-    bind = () => bindSettings(page === "content");
+    const editable=canAction(s.profile,page,"edit");
+    bind = () => {if(editable) bindSettings(page === "content"); else $("#settings").querySelectorAll("input,textarea,select,button").forEach(el=>el.disabled=true);};
   } else {
     if (page === "customers") data = await call("adminCustomers");
     else if (group !== "orders") data = s["all" + group] || (await fetchAll(group));
-    const create = ["products", "categories", "collections", "coupons"].includes(page),
-      archiveable = !["reviews", "coupons"].includes(page);
+    const drafts = page === "products" && (canAction(s.profile,"products","edit") || canAction(s.profile,"products","create")) ? await call("adminDraftList") : [];
+    const create = ["products", "categories", "collections", "coupons"].includes(page) && canAction(s.profile,page,"create"),
+      archiveable = !["reviews", "coupons", "customers"].includes(page);
     const filter =
       page === "orders"
         ? statuses
         : page === "payments"
           ? paymentFilters
           : page === "customers"
-            ? ["admin", "customer"]
+            ? ["Active", "Inactive", "Returning", "New buyer", "No orders"]
             : [];
     body = `<div class="row">${input("search", "Find", new URLSearchParams(location.search).get("q"), 'id="find"')}
       ${filter.length ? select("filter", "Filter", ["All", ...filter], "All", 'id="filter"') : ""}
       ${archiveable ? check("archive", "Archived", false) : ""}${create ? '<button class="btn" id="create">Add new</button>' : ""}
-      ${page === "orders" ? '<button class="under" id="bulk">Archive filtered</button>' : ""}</div><div id="records"></div>`;
+      ${page === "products" && (canAction(s.profile,"products","create") || canAction(s.profile,"products","edit")) ? '<button class="btn outline" id="import-products">Import CSV</button>' : ""}
+      ${page === "products" && canAction(s.profile,"products","export") ? '<button class="btn outline" id="export-products">Export CSV</button>' : ""}
+      ${page === "customers" && canAction(s.profile,"customers","export") ? '<button class="btn outline" id="export-customers">Export CSV</button>' : ""}
+      ${page === "orders" && canAction(s.profile,"orders","export") ? '<button class="btn outline" id="export-orders">Export CSV</button>' : ""}
+      ${page === "products" ? select("sort-products","Sort",["Default","Name A–Z","Price low to high","Price high to low","Stock low to high"],"Default",'id="sort-products"') : ""}
+      ${page === "orders" && canAction(s.profile,"orders","edit") ? '<button class="under" id="bulk">Archive filtered</button>' : ""}</div><div id="records"></div>
+      ${drafts.length ? `<h2>Private product drafts</h2><div class="stack">${drafts.map(d=>`<div class="panel-box"><strong>${esc(d.data.title)}</strong>
+        <button class="under" data-draft="${esc(d.id)}">Edit draft</button></div>`).join("")}</div>` : ""}`;
     bind = () => {
-      let filtered = [];
+      let filtered = [], recordPage=0;
       function draw() {
         const q = $("#find").value.toLowerCase(),
           filter = $("#filter")?.value;
         filtered = data.filter(
           (x) =>
-            !!x.archived === !!$('[name="archive"]')?.checked &&
+            (page==="customers" || !!x.archived === !!$('[name="archive"]')?.checked) &&
             (!filter ||
               filter === "All" ||
-              (page === "payments" ? paymentStatus(x) === filter : [x.status, x.role].includes(filter))) &&
+              (page === "payments" ? paymentStatus(x) === filter : page==="customers" ?
+                (filter==="Active" ? !x.archived : filter==="Inactive" ? !!x.archived : x.segment===filter) : [x.status, x.role].includes(filter))) &&
             [
               x.id,
               x.userEmail,
@@ -940,6 +1023,8 @@ export async function admin(route) {
               x.categoryName,
               x.email,
               x.code,
+              x.sku,
+              x.barcode,
               x.comment,
               x.shippingAddress?.fullName,
               x.shippingAddress?.phone,
@@ -950,9 +1035,18 @@ export async function admin(route) {
               .toLowerCase()
               .includes(q),
         );
-        $("#records").innerHTML = `<p role="status">${filtered.length} records</p>` + records(page, filtered);
+        const sort=$("#sort-products")?.value;
+        if(sort==="Name A–Z") filtered.sort((a,b)=>String(a.title).localeCompare(b.title));
+        if(sort==="Price low to high") filtered.sort((a,b)=>a.price-b.price);
+        if(sort==="Price high to low") filtered.sort((a,b)=>b.price-a.price);
+        if(sort==="Stock low to high") filtered.sort((a,b)=>a.stock-b.stock);
+        const size=25, pages=Math.max(1,Math.ceil(filtered.length/size));
+        recordPage=Math.min(recordPage,pages-1);
+        $("#records").innerHTML = `<p role="status">${filtered.length} records</p>` + records(page,filtered.slice(recordPage*size,(recordPage+1)*size)) +
+          (pages>1 ? `<div class="pager row"><button class="under" data-record-page="-1" ${recordPage===0?"disabled":""}>Previous</button>
+          <span>${recordPage+1} / ${pages}</span><button class="under" data-record-page="1" ${recordPage===pages-1?"disabled":""}>Next</button></div>` : "");
       }
-      $$("#find,#filter,[name=archive]").forEach((el) => (el.oninput = draw));
+      $$("#find,#filter,#sort-products,[name=archive]").forEach(el=>el.oninput=()=>{recordPage=0;draw();});
       if (page === "products") {
         // Reuse the storefront subscription, retaining the active search and archive filter.
         const sync = () => {
@@ -962,7 +1056,22 @@ export async function admin(route) {
         window.addEventListener("productschange", sync);
         watchPage(() => window.removeEventListener("productschange", sync));
       }
+      if ($("#import-products")) $("#import-products").onclick=()=>importProducts(s.allproducts || data);
+      if ($("#export-products")) $("#export-products").onclick=exportProducts;
+      if ($("#export-customers")) $("#export-customers").onclick=async()=>{try {
+        const users=await call("adminCustomerExport");
+        downloadCsv("velora-customers",[["Name","Email","Phone","Orders","Lifetime value","Last order","Segment"],
+          ...users.map(u=>[u.name,u.email,u.phone,u.orders,u.spent,time(u.lastOrder),u.segment])]);
+      } catch(e){toast(e.message);}};
+      if ($("#export-orders")) $("#export-orders").onclick=async()=>{try {
+        const orders=await call("adminExport");
+        downloadCsv("velora-orders",[["id","date","status","paymentStatus","totalAmount"],...orders.map(o=>[o.id,time(o.createdAt),o.status,o.paymentStatus,o.totalAmount])]);
+      } catch(e){toast(e.message);}};
       if (create) $("#create").onclick = () => editor(group);
+      $$("[data-draft]").forEach(b=>b.onclick=()=>{
+        const draft=drafts.find(d=>d.id===b.dataset.draft);
+        editor("products",{...draft.data,id:draft.productId || undefined,stock:draft.data.stock,costPrice:draft.costPrice},draft);
+      });
       if ($("#bulk"))
         $("#bulk").onclick = async () => {
           const target = filtered.filter((x) => !x.archived && x.role !== "admin");
@@ -975,8 +1084,15 @@ export async function admin(route) {
       $("#records").onclick = async (e) => {
         const b = e.target.closest("button");
         if (!b) return;
-        const x = data.find((r) => r.id === (b.dataset.editProd || b.dataset.archive || b.dataset.deleteProduct || b.dataset.deleteOrder || b.dataset.customer));
+        if(b.dataset.recordPage){recordPage+=Number(b.dataset.recordPage);draw();return;}
+        const x = data.find((r) => r.id === (b.dataset.editProd || b.dataset.archive || b.dataset.deleteProduct || b.dataset.duplicate || b.dataset.deleteOrder || b.dataset.customer));
         if (!x) return;
+        if (page === "products" && b.dataset.duplicate) {
+          try {
+            const cost=await call("adminProductCost",{id:x.id});
+            return editor("products",{...x,...cost,id:undefined,slug:undefined,title:x.title+" (copy)"});
+          } catch(error) { return toast(error.message); }
+        }
         if (page === "customers" && b.dataset.customer) return customerDetails(x.id);
         if (page === "customers" && b.dataset.archive) return customerAccess(x);
         if (page === "orders" && b.dataset.deleteOrder) return confirmOrderDeletion(x);
@@ -993,7 +1109,7 @@ export async function admin(route) {
           try { await write(group,"update",x.id,{archived:!x.archived}); }
           catch(e) { return toast(e.message); }
           refresh();
-        } else if (create) editor(group, x);
+        } else if (["products","categories","collections","coupons"].includes(page) && canAction(s.profile,page,"edit")) editor(group, x);
         else if (page === "payments") paymentDetails(x);
         else if (page === "orders") manage(x);
         else if (page === "reviews") {
@@ -1021,34 +1137,50 @@ export async function admin(route) {
   return studioShell(page,body,bind,area);
 }
 function studioShell(page,body,bind,area = "store") {
-  const superAdmin = s.profile.role === "super_admin";
-  const navPages = area === "console" ? ["super", "admins", "audit"] :
-    Object.keys(pages).filter(k => !["super", "admins", "audit"].includes(k) && allowedPage(k));
+  const role = s.profile.role, superAdmin = role === "super_admin";
+  const groups = [
+    ["Overview", [[superAdmin?"super":"overview","Dashboard"],["analytics","Analytics"],["audit","Activity Logs"]]],
+    ["Store management", [["products","Products"],["categories","Categories"],["collections","Collections"],["inventory","Inventory"],["orders","Orders"],["payments","Payment Verification"],["returns","Returns & Refunds"],["customers","Customers"]]],
+    ["Marketing", [["coupons","Coupons & Discounts"],["campaigns","Offers & Promotions"],["reviews","Reviews & Ratings"],["notifications","Notifications"],["newsletter","Subscribers"]]],
+    ["Website management", [["cms","Website Editor"],["content","Homepage & SEO"],["media","Media Library"],["settings","Store Settings"]]],
+    ["Finance", [["finance","Transactions"],["reports","Reports"]]],
+    ["Administration", [["admins","Admin Users"],["roles","Roles & Permissions"],["security","Security"],["reset","Reset Website"]]]
+  ];
+  const pathFor = k => k === "super" ? "/admin" : ["admins","audit","roles","security"].includes(k) ? "/admin/"+k : storePath(k,role);
+  const visible = k => k === "super" ? superAdmin : allowedPage(k);
+  const nav = groups.map(([label,items])=>{
+    const links=items.filter(([k])=>visible(k));
+    return links.length ? '<div class="studio-nav-group"><span>'+esc(label)+'</span>'+links.map(([k,title])=>
+      link(pathFor(k),title,"admin-nav-link "+(k===page?"active":""))).join("")+'</div>' : "";
+  }).join("");
   return {
-    html: `<section class="wrap block admin ${area === "console" ? "super-console" : "store-workspace"}"><nav class="admin-sidebar" aria-label="${area === "console" ? "Super Admin console" : "Store workspace"}">
+    html: `<section class="wrap block admin premium-studio"><nav class="admin-sidebar" aria-label="Studio navigation">
+      <button type="button" class="studio-collapse" aria-label="Collapse sidebar" title="Collapse sidebar">${icon("menu")}</button>
       <button type="button" class="studio-nav-toggle" aria-expanded="false" aria-controls="studio-links">${icon("menu")} Studio menu</button>
-      <div class="studio-nav-links" id="studio-links">${navPages
-      .map(k =>
-        link(
-          area === "console" ? (k === "super" ? "/admin" : "/admin/" + k) : storePath(k, s.profile.role),
-          pages[k],
-          "admin-nav-link " + (k === page ? "active" : ""),
-        ),
-      )
-      .join("")}${superAdmin && area === "store" ? link("/admin", "← Super Admin console", "admin-nav-link workspace-return") : ""}</div></nav>
-    <div class="stack"><span class="kicker">Velora / ${area === "console" ? "Super Admin" : "Store workspace"}</span><h1>${pages[page]}</h1>${body}</div></section>`,
+      <div class="studio-nav-links" id="studio-links">${nav}<button type="button" class="admin-nav-link" data-logout>Sign out</button></div></nav>
+    <div class="stack"><div class="studio-top"><span class="kicker">Velora / ${superAdmin?"Super Admin":"Store workspace"}</span>
+      <form id="studio-search" class="studio-search"><label class="sr-only" for="studio-query">Search store</label><input id="studio-query" name="q" type="search" placeholder="Search products, orders, customers" minlength="2" maxlength="100" required><button class="btn outline">Search</button></form></div>
+      <h1>${pages[page]}</h1>${body}</div></section>`,
     bind: () => {
-      const toggle = $(".studio-nav-toggle"), nav = $(".admin-sidebar");
-      toggle.onclick = () => {
-        const open = nav.toggleAttribute("data-open");
-        toggle.setAttribute("aria-expanded",String(open));
-      };
-      nav.onkeydown = e => {
-        if (e.key === "Escape" && nav.hasAttribute("data-open")) {
-          nav.removeAttribute("data-open"); toggle.setAttribute("aria-expanded","false"); toggle.focus();
-        }
-      };
-      bind?.();
-    },
+      const toggle = $(".studio-nav-toggle"), nav = $(".admin-sidebar"), shell=$(".premium-studio");
+      const collapse=$(".studio-collapse");
+      const setCollapsed=value=>{shell.classList.toggle("sidebar-collapsed",value);collapse.setAttribute("aria-label",value?"Expand sidebar":"Collapse sidebar");};
+      try{setCollapsed(localStorage.getItem("velora:sidebar-collapsed")==="1");}catch{}
+      collapse.onclick=()=>{const value=!shell.classList.contains("sidebar-collapsed");setCollapsed(value);
+        try{localStorage.setItem("velora:sidebar-collapsed",value?"1":"0");}catch{}};
+      if(can(s.profile,"notifications")) {
+        const badge=async()=>{try{const data=await call("studioNotifications");if(!nav.isConnected)return;
+          const anchor=$('a[href="'+pathFor("notifications")+'"]',nav);if(!anchor)return;
+          let count=$(".notification-count",anchor);if(!count){count=document.createElement("span");count.className="notification-count";anchor.append(count);}
+          const n=data.events.filter(x=>!x.read).length;count.textContent=n?" "+n:"";
+        }catch{}};
+        badge();const timer=setInterval(()=>{if(!document.hidden)badge();},60000);watchPage(()=>clearInterval(timer));
+      }
+      toggle.onclick = () => {const open=nav.toggleAttribute("data-open");toggle.setAttribute("aria-expanded",String(open));};
+      nav.onkeydown = e => {if(e.key==="Escape" && nav.hasAttribute("data-open")) {
+        nav.removeAttribute("data-open");toggle.setAttribute("aria-expanded","false");toggle.focus();
+      }};
+      bindGlobalSearch(role); bind?.();
+    }
   };
 }

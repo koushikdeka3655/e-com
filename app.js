@@ -132,6 +132,16 @@ function menus() {
           `<a href="${path("category", c.slug)}"><img src="${img(c.image || s.products.find((p) => p.categorySlug === c.slug)?.images?.[0])}" alt="" loading="lazy">${esc(c.name)}</a>`,
       )
       .join("")}</div>`;
+  const cms=s.store.cms;
+  const nav=$(".desktop-nav");
+  if(cms?.navigation) {
+    const shop=nav.querySelector("[data-open=menu]").outerHTML;
+    nav.innerHTML=shop+cms.navigation.map(n=>link(n.path,n.label)).join("");
+  }
+  const brand=$(".header-inner .brand");
+  brand.innerHTML=cms?.logo ? `<img class="store-logo" src="${img(cms.logo)}" alt="VELORA">` : "VELORA";
+  const favicon=$('link[rel="icon"]');
+  if(favicon) favicon.href=cms?.favicon ? img(cms.favicon) : "/favicon.svg";
   $("#user").innerHTML =
     (s.user
       ? link("/account", "My Account") + link("/orders", "Orders") + "<button data-logout>Sign out</button>"
@@ -145,10 +155,10 @@ function menus() {
     <div><span class="kicker">The VELORA journal</span><h2>Velora letters</h2><p>Receive collection news and offers by email.</p></div>
     <form id="newsletter" class="row"><input type="email" required name="email" aria-label="Email for newsletter" placeholder="Email address" autocomplete="email">${button("arrow", "Subscribe").replace('type="button"', 'type="submit"')}</form>
     </div></section><div class="wrap">
-    <div class="footer-main"><div><a href="/" class="brand">VELORA</a><p>A considered edit for everyday living.</p><div class="row">${socials}</div></div>
+    <div class="footer-main"><div><a href="/" class="brand">${cms?.logo ? `<img class="store-logo" src="${img(cms.logo)}" alt="VELORA">` : "VELORA"}</a><p>${esc(cms?.footer || "A considered edit for everyday living.")}</p><div class="row">${socials}</div></div>
     <div><h2>Shop</h2>${link("/shop", "All products")}${link("/shop?sort=new", "New arrivals")}${categoryLinks()}${link("/story", "Our story")}</div>
     <div><h2>Customer care</h2>${link("/account", "My Account")}${link("/track-order", "Track Order")}${link("/orders", "Order history")}${link("/support", "Contact & help")}${support()}</div>
-    <div><h2>Information</h2>${link("/shipping", "Shipping")}${link("/returns", "Returns & refunds")}${link("/payments", "Payment methods")}</div></div>
+    <div><h2>Information</h2>${link("/shipping", "Shipping")}${link("/returns", "Returns & refunds")}${link("/payments", "Payment methods")}${(cms?.pages || []).map(p=>link("/page/"+p.slug,p.title)).join("")}</div></div>
     <div class="legal row"><span>© ${new Date().getFullYear()} VELORA</span>${[
       ["privacy", "Privacy"],
       ["terms", "Terms"],
@@ -205,7 +215,7 @@ const titles = {
 };
 function meta(route, item, category) {
   const title =
-    item?.title ||
+    item?.seoTitle || item?.title ||
     category?.name ||
     (route === "/" && s.store.seoTitle) ||
     titles[route] ||
@@ -216,7 +226,7 @@ function meta(route, item, category) {
         ? "Order details"
         : "Page unavailable");
   const description = String(
-    item?.description || (route === "/" && s.store.seoDescription) ||
+    item?.seoDescription || item?.description || (route === "/" && s.store.seoDescription) ||
       "Explore the VELORA collection. Discover new arrivals and thoughtful essentials for everyday living.",
   ).slice(0, 160);
   const url = location.origin + route;
@@ -307,6 +317,10 @@ async function render() {
   counts();
   document.body.classList.toggle("studio", route.startsWith("/admin"));
   document.body.classList.toggle("home-page", route === "/");
+  if(s.store.maintenanceMode && (route==="/" || /^\/(shop|category|collection|product|cart|checkout)(\/|$)/.test(route))) {
+    mount.innerHTML=section("Store temporarily unavailable",'<p>Please check back soon. You can still view your orders in your account.</p>');
+    return;
+  }
   if (route === "/") {
     if (!$("#home-sections")) mount.innerHTML = initialHero + '<div id="home-sections"></div>';
     if (!s.ready && !s.error) $("#home-sections").innerHTML = skeleton();
@@ -318,7 +332,11 @@ async function render() {
   }
   let html, bind;
   try {
-    if (route === "/story") html = story();
+    if(route.startsWith("/page/")) {
+      const page=s.store.cms?.pages?.find(p=>p.slug===slug);
+      html=page ? section(page.title,`<p class="pre">${esc(page.body)}</p>`) : empty("Page unavailable");
+    }
+    else if (route === "/story") html = story();
     else if (route === "/shop" || route.startsWith("/category/")) {
       html = shop(slug);
       bind = bindShop;
@@ -501,7 +519,7 @@ document.addEventListener("click", async (e) => {
   } else if (b.id === "open-drawer-btn")
     modal(
       "VELORA",
-      `<nav class="stack mobile-nav">${link("/shop", "Shop All")}${link("/shop?sort=new", "New Arrivals")}${categoryLinks()}${link("/story", "Our Story")}${link("/track-order", "Track Order")}${link("/account", "My Account")}${themeToggle()}</nav>`,
+      `<nav class="stack mobile-nav">${link("/shop", "Shop All")}${link("/shop?sort=new", "New Arrivals")}${categoryLinks()}${s.store.cms?.navigation ? s.store.cms.navigation.map(n=>link(n.path,n.label)).join("") : link("/story","Our Story")}${link("/track-order", "Track Order")}${link("/account", "My Account")}${themeToggle()}</nav>`,
       "left drawer",
     );
   else if ("switchUser" in d) {
@@ -515,6 +533,29 @@ document.addEventListener("click", async (e) => {
   else if (d.wish) await wish(d.wish);
   else await catalogClick(b, add);
 });
+let liveStore={}, previewChannel, previewContent;
+function applyStorePreview() {
+  s.store=previewContent && isStaff(s.profile) && s.user?.emailVerified
+    ? {...liveStore,cms:previewContent,heroSlides:previewContent.heroSlides,announcement:previewContent.announcement,
+      bannerText:previewContent.bannerText,bannerImage:previewContent.bannerImage,seoTitle:previewContent.seoTitle,seoDescription:previewContent.seoDescription}
+    : liveStore;
+}
+function stopPreview() {
+  previewChannel?.close();previewChannel=null;previewContent=null;
+  sessionStorage.removeItem("velora:cmsPreview");$(".preview-notice")?.remove();applyStorePreview();
+}
+function startPreview() {
+  const token=new URLSearchParams(location.search).get("studioPreview");
+  let saved;try{saved=JSON.parse(sessionStorage.getItem("velora:cmsPreview") || "null");}catch{}
+  if(!isStaff(s.profile) || !s.user?.emailVerified || !saved || (token && token!==saved.token) || previewChannel)return;
+  previewContent=saved.content;applyStorePreview();
+  previewChannel=new BroadcastChannel("velora-cms-"+saved.token);
+  previewChannel.onmessage=e=>{previewContent=e.data;sessionStorage.setItem("velora:cmsPreview",JSON.stringify({token:saved.token,content:e.data}));
+    applyStorePreview();updateCatalog(true);};
+  const bar=document.createElement("div");bar.className="preview-notice";
+  bar.innerHTML='Storefront preview <button type="button">Exit preview</button>';
+  document.body.prepend(bar);$("button",bar).onclick=()=>{stopPreview();location.replace("/");};
+}
 let personal = [],
   generation = 0;
 onAuthStateChanged(auth, async (user) => {
@@ -529,6 +570,7 @@ onAuthStateChanged(auth, async (user) => {
     mount.replaceChildren();
     sessionStorage.removeItem("velora-pending");
   }
+  if(previewChannel) stopPreview();
   s.user = user;
   s.profile = null;
   s.authReady = false;
@@ -557,6 +599,7 @@ onAuthStateChanged(auth, async (user) => {
         return;
       }
       s.profile = data;
+      startPreview();
       // A cart read failure must not discard the verified account role.
       const updateRole = (profile) => {
         if (token !== generation || JSON.stringify([profile?.role,profile?.permissions,profile?.archived]) ===
@@ -566,6 +609,7 @@ onAuthStateChanged(auth, async (user) => {
           return;
         }
         s.profile = profile || null;
+        if(previewChannel && !isStaff(s.profile)) stopPreview();
         if (location.pathname.startsWith("/admin")) close();
         if (s.authReady && (location.pathname.startsWith("/admin") || location.pathname === "/account"))
           render();
@@ -678,7 +722,7 @@ for (const key of ["products", "categories", "collections", "reviews", "store"])
   onSnapshot(
     source,
     (snap) => {
-      if (key === "store") s.store = snap.data() || {};
+      if (key === "store") {liveStore=snap.data() || {};applyStorePreview();}
       else {
         const all = rows(snap);
         s[key] = all.filter((x) => !x.archived);

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 await build({
   configFile:false, publicDir:false, logLevel:'error',
-  build:{outDir:'node_modules/.vite-journey-build',emptyOutDir:false},
+  build:{outDir:'node_modules/.vite-journey-build',emptyOutDir:false,minify:false,rollupOptions:{output:{manualChunks(id){if(id.includes('/@firebase/firestore/')) return 'firestore';if(id.includes('/@firebase/')) return 'firebase';}}}},
   plugins:[
     {
       name:'journey-emulators', enforce:'pre',

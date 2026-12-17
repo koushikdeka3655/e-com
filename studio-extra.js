@@ -1,6 +1,6 @@
 import { $, s, esc, money, time, link, modal, close, busy, toast, refresh } from './ui.js';
 import { call } from './firebase.js';
-import { permissions } from './admin-permissions.js';
+import { permissions, operations, rolePresets } from './admin-permissions.js';
 import { storePath } from './studio-routes.js';
 
 const btn = (attr, id, label) => `<button type="button" class="under" ${attr}="${esc(id)}">${esc(label)}</button>`;
@@ -29,20 +29,31 @@ export function staffView(staff) {
         Object.hasOwn(u,'permissions') ? [] : Object.keys(permissions)).map(p=>permissions[p] || p).join(', ')),
       u.role === 'admin' && u.id !== s.user?.uid ? btn('data-staff',u.id,'Edit access') : '—']))}`;
 }
-export function bindStaff(staff) {
+export function bindStaff(staff, roles=[]) {
   const edit = (u = {}) => {
     const selected = !u.id ? [] : Array.isArray(u.permissions) ? u.permissions :
       Object.hasOwn(u,'permissions') ? [] : Object.keys(permissions);
     modal(u.id ? 'Edit administrator access' : 'Add administrator',`<form id="staff-form" class="stack">
-      ${u.id ? `<p>${esc(u.email)}</p>` : '<label>Email address<input name="email" type="email" required maxlength="254"></label><p>An existing customer with this email will be promoted. New users can set a password using Forgot password.</p>'}
-      <fieldset><legend>Permissions</legend><div class="fields">${Object.entries(permissions).map(([k,v])=>`<label class="inline"><input type="checkbox" name="perm-${k}" ${selected.includes(k)?'checked':''}>${esc(v)}</label>`).join('')}</div></fieldset>
+      ${u.id ? `<p>${esc(u.email)}</p>` : '<label>Email address<input name="email" type="email" required maxlength="254"></label><p>New administrators can set a password using Forgot password.</p>'}
+      <label>Role<select name="roleId"><option value="">Custom permissions</option>
+        ${roles.map(r=>`<option value="${esc(r.id)}" ${r.id===u.studioRoleId?'selected':''}>${esc(r.name)}</option>`).join('')}</select></label>
+      <label>Permission preset<select name="preset"><option value="">Choose preset</option>
+        ${Object.keys(rolePresets).map(k=>`<option>${esc(k)}</option>`).join('')}</select></label>
+      <fieldset><legend>Permissions</legend><div class="permission-grid"><strong>Module</strong>${operations.map(o=>`<strong>${esc(o)}</strong>`).join('')}
+      ${Object.entries(permissions).map(([k,v])=>`<span>${esc(v)}</span>${operations.map(o=>`<label><input type="checkbox" name="${k}.${o}" aria-label="${esc(v+' '+o)}" ${selected.includes(k)||selected.includes(k+'.'+o)?'checked':''}></label>`).join('')}`).join('')}</div></fieldset>
       <button type="submit" class="btn">Save access</button>
       ${u.id ? '<button type="button" class="btn outline" id="remove-staff">Remove administrator access</button>' : ''}</form>`);
     const f = $('#staff-form');
+    const fill = perms => {for(const k of Object.keys(permissions)) for(const o of operations)
+      f.elements[k+'.'+o].checked=perms.includes(k)||perms.includes(k+'.'+o);};
+    f.elements.preset.onchange=()=>{f.elements.roleId.value='';fill(rolePresets[f.elements.preset.value]||[]);};
+    f.elements.roleId.onchange=()=>{const role=roles.find(r=>r.id===f.elements.roleId.value);if(role)fill(role.permissions);};
+    f.querySelectorAll('input[type=checkbox]').forEach(el=>el.onchange=()=>{f.elements.roleId.value='';});
     f.onsubmit = e => { e.preventDefault(); busy(f,async d=>{
-      const selected = Object.keys(permissions).filter(k=>d['perm-'+k]);
+      const perms=Object.keys(permissions).flatMap(k=>operations.filter(o=>d[k+'.'+o]).map(o=>k+'.'+o));
+      if(perms.some(p=>!perms.includes(p.split('.')[0]+'.view'))) throw Error('Select view for each enabled module.');
       if (!confirm('Save these administrator permissions?')) return;
-      await call('adminManageStaff',{id:u.id,email:d.email,permissions:selected,confirm:true});
+      await call('adminManageStaff',{id:u.id,email:d.email,roleId:d.roleId,permissions:perms,confirm:true});
       close(); toast('Administrator access saved.'); refresh();
     }); };
     if (u.id) $('#remove-staff').onclick = () => busy(f,async ()=>{
@@ -67,6 +78,7 @@ export async function customerDetails(id) {
     modal('Customer details',`<div class="stack"><h3>${esc(d.profile.name)}</h3><p>${esc(d.profile.email)}</p>
       <p>${esc(d.profile.phone || 'No phone number')}</p><h3>Addresses</h3>
       ${addresses.length ? addresses.map(a=>`<p>${esc(a)}</p>`).join('') : '<p>No saved addresses.</p>'}
+      <p>Orders · ${d.orders.length} · Lifetime value · ${money(d.orders.filter(o=>['Verified','Payment Verified','Paid'].includes(o.paymentStatus) && !['Cancelled','Refunded'].includes(o.status)).reduce((n,o)=>n+Number(o.totalAmount||0),0))}</p>
       <h3>Order history</h3>${table(['Order','Date','Total','Status'],d.orders.map(o=>[esc(o.id),time(o.createdAt),money(o.totalAmount),esc(o.status)]))}</div>`);
   } catch (e) { if ($('#overlay').open) modal('Customer details',`<p role="alert">${esc(e.message)}</p>`); }
 }

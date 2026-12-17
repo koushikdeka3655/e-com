@@ -44,6 +44,9 @@ import {
   signInWithPopup,
   updateProfile,
 } from "./firebase.js";
+import { withMfa } from "./studio-auth.js";
+import { showInvoice } from "./studio-invoice.js";
+import { bindReturnRequest } from "./studio-returns.js";
 import { fields, address, stages, validId } from "./commerce.js";
 import { signIn, addressForm, proof, bindProof } from "./bag.js";
 import { shelf } from "./catalog.js";
@@ -81,10 +84,10 @@ export function bindAuth() {
         } finally {
           sessionStorage.removeItem("registration-name");
         }
-      } else await signInWithEmailAndPassword(auth, d.email, d.password);
+      } else await withMfa(()=>signInWithEmailAndPassword(auth, d.email, d.password));
     });
   };
-  $("#google").onclick = () => busy(f, () => signInWithPopup(auth, new GoogleAuthProvider()));
+  $("#google").onclick = () => busy(f, () => withMfa(()=>signInWithPopup(auth, new GoogleAuthProvider())));
 }
 export async function reset() {
   const email = s.user?.email || $("#login-email")?.value;
@@ -287,6 +290,8 @@ export function order(id) {
         const receipt = $("#receipt", root);
         if (receipt) bindReceipt(receipt, o);
         bindReviews(id);
+        bindReturnRequest(id);
+        if($("#view-invoice",root)) $("#view-invoice",root).onclick=()=>showInvoice(id);
       }
       function connect() {
         unsubscribe?.();
@@ -362,6 +367,8 @@ function orderView(o) {
     <p>Discount −${money(o.discount)} · GST ${money(o.gst)} · Shipping ${money(o.shipping)}</p><strong>Total ${money(o.totalAmount)}</strong></div>
     <p>Ship to ${formatAddress(o.shippingAddress)}</p>
     ${secure(o.invoiceUrl) ? `<a href="${secure(o.invoiceUrl)}" download class="under">Download invoice</a>` : ""}
+    ${["Shipped","Out for delivery","Delivered","Return Requested","Returned","Refunded"].includes(o.status) ? '<button type="button" class="under" id="view-invoice">View tax invoice</button>' : ""}
+    ${o.status==="Delivered" ? '<button type="button" class="under" id="request-return">Request return</button>' : ""}
     <div class="row">${link("/support", "Customer care", "under")}${link("/orders", "All orders", "under")}</div></div>`,
     "03 / Confirmation",
   );

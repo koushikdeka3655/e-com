@@ -158,19 +158,21 @@ export function home() {
   }
   const group = (k, title) => collection(k, title || groups[k], s.products.filter((p) => inCollection(p,k)), "/shop?edit=" + k);
   const season = collection("new", "The New Season", newest(s.products.filter((p) => inCollection(p,"newArrival"))), "/shop?edit=newArrival&sort=new");
-  const trends = group("trending", "Trending Now") + group("bestSeller", "Bestsellers");
+  const trending = group("trending", "Trending Now"), best = group("bestSeller", "Bestsellers");
   const campaign = enabled("banner") ? `<section class="campaign reveal">
     <img src="${img(store.bannerImage || "/campaign.webp")}" alt="" loading="lazy">
     <div><span class="eyebrow">The VELORA campaign</span><h2>${esc(store.bannerText || "A Study in Style")}</h2>
     ${link("/shop?sort=new", "Discover the collection →", "under")}</div></section>` : "";
-  const edit = group("curated", "The VELORA Edit") + group("limited", "Limited Editions") + group("featured", "Featured Pieces");
+  const curated = group("curated", "The VELORA Edit"), limited = group("limited", "Limited Editions"), featured = group("featured", "Featured Pieces");
   const look = enabled("shopLook") && s.products.length ? `<section class="look wrap block reveal">
     <img src="/portrait.webp" alt="" loading="lazy"><div><span class="kicker">The styling room</span><h2>Shop the Look</h2>
     <p>Explore the pieces in the VELORA collection.</p>${link("/shop", "Browse available pieces →", "under")}</div></section>` : "";
   const benefits = [[delivery(), "truck", "/shipping"], [paymentOptions().join(" · "), "bag", "/payments"],
     ["Track your order", "search", "/track-order"]].filter((x) => x[0]);
-  n.innerHTML = unavailable() + cats + season + trends + campaign + edit +
-    (enabled("story") ? story() : "") + look + feedback + shelf("Recently viewed", recent()) +
+  const sections={categories:cats,new:season,trending,bestSeller:best,banner:campaign,curated,limited,featured,
+    story:enabled("story") ? story() : "",shopLook:look,reviews:feedback};
+  const order=store.cms?.sections || ["categories","new","trending","bestSeller","banner","curated","limited","featured","story","shopLook","reviews"];
+  n.innerHTML = unavailable() + order.map(k=>sections[k] || "").join("") + shelf("Recently viewed", recent()) +
     `<aside class="benefits wrap">${benefits.map(([txt, i, url]) => `<a href="${url}">${icon(i)}${esc(txt)}</a>`).join("")}</aside>`;
 }
 

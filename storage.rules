@@ -7,7 +7,7 @@ service firebase.storage {
         let p = firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
         return request.auth.token.get('email_verified', false) && !p.get('archived', false) &&
           (p.role == 'super_admin' || (p.role == 'admin' &&
-          (!('permissions' in p) || (p.permissions is list && 'products' in p.permissions))));
+          (!('permissions' in p) || (p.permissions is list && ('products' in p.permissions || ('products.view' in p.permissions && ('products.create' in p.permissions || 'products.edit' in p.permissions)))))));
       }
       allow read: if true;
       allow create: if request.auth != null && catalogEditor() &&

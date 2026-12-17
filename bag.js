@@ -23,8 +23,9 @@ import {
 } from "./ui.js";
 import { db, doc, setDoc, serverTimestamp, call, submitProof, checkCheckoutBackend } from "./firebase.js";
 import QRCode from "qrcode";
-import { price, methods, totals, fields, address, serves, choices } from "./commerce.js";
+import { price, methods, totals, quote, fields, address, serves, choices } from "./commerce.js";
 import { shelf } from "./catalog.js";
+import { variantFor } from "./stock.js";
 import "./customer.css";
 
 export const lines = () =>
@@ -37,7 +38,9 @@ export const lines = () =>
 // Keep unavailable items removable without counting a stale or missing price.
 const lineAmount = (item) => {
   const p = product(item.productId);
-  return p ? price(p) * item.qty : 0;
+  if(!p)return 0;
+  try { const v=variantFor(p,item.selection || {});return price({...p,price:v?.price ?? p.price})*item.qty; }
+  catch {return 0;}
 };
 const subtotal = () => Math.round(s.cart.reduce((n, item) => n + lineAmount(item), 0) * 100) / 100;
 const used = (id) => s.cart.filter((i) => i.productId === id).reduce((n, i) => n + Number(i.qty), 0);
@@ -81,6 +84,7 @@ export async function add(p, qty, selection, buy = false) {
 function issues() {
   if (!s.cart.length) return "Your bag is empty.";
   try {
+    if(s.cart.length) quote(lines(),new Map(s.products.map(p=>[p.id,p])),s.store,s.coupon,s.method);
     for (const item of s.cart) {
       const p = product(item.productId);
       if (!p || used(p.id) > p.stock || item.qty > 99 || item.qty < 1)
@@ -94,10 +98,14 @@ function issues() {
 }
 function estimate() {
   try {
-    return totals(subtotal(), s.store, s.coupon, s.method);
+    if(s.cart.length) return quote(lines(),new Map(s.products.map(p=>[p.id,p])),s.store,s.coupon,s.method);
+    return totals(0,s.store,s.coupon,s.method);
   } catch {
     s.coupon = null;
     s.method = "standard";
+    if(s.cart.length) {
+      try { return quote(lines(),new Map(s.products.map(p=>[p.id,p])),s.store,null,s.method); } catch {}
+    }
     return totals(subtotal(), s.store, null);
   }
 }
@@ -110,7 +118,7 @@ function summary(checkout = false) {
   ${checkout ? s.cart.map((i) => row((product(i.productId)?.title || "Unavailable") + " " + (i.variant || "") + " × " + i.qty, product(i.productId) ? money(lineAmount(i)) : "—")).join("") : ""}
   ${threshold > 0 && s.method === "standard" ? `<div><small>${gap > 0 ? money(gap) + " to complimentary shipping" : "Complimentary shipping unlocked"}</small><progress aria-label="Free shipping" max="${threshold}" value="${Math.min(threshold, t.subtotal)}"></progress></div>` : ""}
   ${s.coupon ? `<button class="under" data-remove-code>${esc(s.coupon.code)} ×</button>` : `<form id="coupon" class="row"><input aria-label="Coupon code" placeholder="Coupon code" name="code" maxlength="40" required><button class="under">Apply</button></form>`}
-  ${row("Subtotal", money(t.subtotal))}${t.discount ? row("Discount", "−" + money(t.discount)) : ""}${row("Shipping", money(t.shipping))}${row("GST (" + Number(s.store.gstPercent ?? 18) + "%)", money(t.gst))}
+  ${row("Subtotal", money(t.subtotal))}${t.discount ? row("Discount", "−" + money(t.discount)) : ""}${row("Shipping", money(t.shipping))}${row("GST", money(t.gst))}
   <strong>${row("Total", money(t.totalAmount))}</strong><small>${esc(issues() || "Final amount checked when you place the order.")}</small>
   ${checkout ? `<button type="submit" form="checkout-form" class="btn" ${issues() ? "disabled" : ""}>Place order · ${money(t.totalAmount)}</button>` : issues() ? "" : link("/checkout", "Proceed to Checkout →", "btn")}</div>`;
 }

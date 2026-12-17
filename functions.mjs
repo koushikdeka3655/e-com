@@ -4,6 +4,12 @@ import { address, check, serves, quote, stages, validId } from "./commerce.js";
 import { submitReceipt, readReceipt } from "./receipts.mjs";
 import { deleteOrder } from "./order-deletion.mjs";
 import { newsletterActions, newsletterAction } from "./newsletter.mjs";
+import { invoiceActions, invoiceAction } from "./studio-invoice.mjs";
+import { cmsActions, cmsAction } from "./studio-cms.mjs";
+import { financeActions, financeAction } from "./studio-finance.mjs";
+import { requestReturn, returnsAction, historyEntry, addHistory, nextStage } from "./returns.mjs";
+import { stockChange } from "./stock.js";
+import { studioActions, studioAction } from "./studio-services.mjs";
 import { adminActions, adminAction, requirePermission, audit } from "./admin-access.mjs";
 
 // Parse only server-side configuration. Vercel and dotenv can preserve
@@ -145,18 +151,26 @@ async function checkout(data, uid, token) {
     }
     const settings = (await tx.get(ref("settings", "store"))).data();
     check(settings, "Store configuration unavailable.");
+    check(!place || !settings.maintenanceMode, "The store is temporarily unavailable for checkout.");
     const snaps = await tx.getAll(...ids.map((i) => ref("products", i)));
     const products = new Map(snaps.map((s) => [s.id, s.data()]));
-    const coupon = code
-      ? (await tx.get(db.collection("coupons").where("code", "==", code).limit(1))).docs[0]?.data()
-      : null;
-    check(!code || coupon, "Coupon not found.");
+    const couponDoc = code ? (await tx.get(db.collection("coupons").where("code","==",code).limit(1))).docs[0] : null;
+    const coupon=couponDoc?.data() || null;
+    check(!code || coupon,"Coupon not found.");
+    if(coupon) {
+      check(!coupon.usageLimit || Number(coupon.usedCount || 0)<coupon.usageLimit,"Coupon usage limit reached.");
+      if(coupon.firstOrderOnly) {
+        const previous=await tx.get(db.collection("orders").where("userId","==",uid).limit(1));
+        check(previous.empty,"This coupon is for first orders only.");
+      }
+    }
     const { items, inventory, ...amounts } = quote(data.items, products, settings, coupon, data.method);
     if (!place)
       return {
         ...amounts,
         code,
-        discountPercent: coupon?.discountPercent || 0,
+        type:coupon?.type || "percentage", amount:coupon?.amount || 0,productIds:coupon?.productIds || [],
+        categorySlugs:coupon?.categorySlugs || [],discountPercent: coupon?.discountPercent || 0,
         minimum: coupon?.minimum || 0,
         expires: coupon?.expires || "",
       };
@@ -180,8 +194,17 @@ async function checkout(data, uid, token) {
     const saved = (await tx.get(cart)).data()?.items || [];
     const key = (rows) => JSON.stringify(rows.map((i) => [i.productId, i.qty, i.variant || ""]));
     check(key(saved) === key(items), "Your bag changed. Reopen the bag to review it.");
-    for (const [pid, qty] of inventory)
-      tx.update(ref("products", pid), { stock: Number(products.get(pid).stock) - qty });
+    const costs = await tx.getAll(...ids.map(id=>ref("_productCosts",id)));
+    const costById = new Map(costs.map(x=>[x.id,x.data()?.costPrice]));
+    tx.create(ref("_orderCosts",id),{items:items.map(i=>({productId:i.productId,unitCost:costById.get(i.productId) ?? null})),createdAt:stamp()});
+    for (const [pid, qty] of inventory) {
+      const product=products.get(pid);
+      const change=stockChange(product,items.filter(i=>i.productId===pid),-1);
+      tx.update(ref("products",pid),change);
+      tx.create(db.collection("_stockMovements").doc(),{productId:pid,title:product.title,before:product.stock,after:change.stock,
+        delta:-qty,reason:"Order reserved",orderId:id,createdAt:stamp()});
+    }
+    if(couponDoc) tx.update(couponDoc.ref,{usedCount:FieldValue.increment(1)});
     tx.create(order, {
       checkoutHash,
       userId: uid,
@@ -196,6 +219,7 @@ async function checkout(data, uid, token) {
       merchantName: upi ? merchantName : null,
       upiId: upi ? settings.upiId : null,
       status: "Pending",
+      history: [historyEntry("Pending")],
       paymentStatus: upi ? "Awaiting payment" : "Unpaid – Cash on Delivery",
       createdAt: stamp(),
     });
@@ -207,8 +231,8 @@ async function orderAction(data, uid) {
   return db.runTransaction(async (tx) => {
     if (data.action === "manage") {
       const profile = (await tx.get(ref("users", uid))).data();
-      requirePermission(profile, data.decision || data.status === "Refunded" ? "payments" : "orders");
-      if (data.status === "Refunded") requirePermission(profile, "orders");
+      requirePermission(profile, data.decision || data.status === "Refunded" ? "payments" : "orders", "edit");
+      if (data.status === "Refunded") requirePermission(profile, "orders", "edit");
     }
     const r = ref("orders", data.id),
       order = (await tx.get(r)).data();
@@ -295,11 +319,16 @@ async function orderAction(data, uid) {
           check(["Pending","Confirmed","Processing"].includes(order.status) &&
             !["Verified","Payment Verified","Paid"].includes(order.paymentStatus),
             "Paid or dispatched orders require a refund or return workflow.");
+        check(
+          order.paymentMethod !== "UPI" ||
+            ["Verified", "Payment Verified"].includes(order.paymentStatus) ||
+            ["Pending", "Cancelled"].includes(data.status),
+          "Check the bank credit before dispatch.",
+        );
         if (["Pending",...stages].includes(data.status))
-          check(["Pending",...stages].indexOf(data.status) >= ["Pending",...stages].indexOf(order.status),
-            "Order status cannot move backwards.");
+          check(nextStage(order.status,data.status),"Move the order to the next status in sequence.");
         if (data.status === "Refunded") {
-          check(["Verified","Payment Verified","Paid"].includes(order.paymentStatus) && data.refundConfirmed === true &&
+          check(order.status !== "Return Requested" && ["Verified","Payment Verified","Paid"].includes(order.paymentStatus) && data.refundConfirmed === true &&
             typeof data.refundReason === "string" && data.refundReason.trim().length > 0 && data.refundReason.length <= 500,
             "Confirm the external refund and provide a reason.");
           update.refundReason = data.refundReason.trim();
@@ -307,12 +336,6 @@ async function orderAction(data, uid) {
           update.refundedBy = uid;
           update.paymentStatus = "Refunded";
         }
-        check(
-          order.paymentMethod !== "UPI" ||
-            ["Verified", "Payment Verified"].includes(order.paymentStatus) ||
-            ["Pending", "Cancelled"].includes(data.status),
-          "Check the bank credit before dispatch.",
-        );
         update.status = data.status;
         for (const k of ["carrier", "trackingNumber", "eta", "invoiceUrl"]) {
           const v = String(data[k] || "").trim();
@@ -332,9 +355,15 @@ async function orderAction(data, uid) {
         const counts = new Map();
         for (const x of order.items) counts.set(x.productId, (counts.get(x.productId) || 0) + Number(x.qty));
         const rows = await tx.getAll(...[...counts.keys()].map((id) => ref("products", id)));
-        for (const row of rows)
-          if (row.exists) tx.update(row.ref, { stock: FieldValue.increment(counts.get(row.id)) });
+        for (const row of rows) if (row.exists) {
+          const p=row.data(), change=stockChange(p,order.items.filter(i=>i.productId===row.id),1);
+          tx.update(row.ref,change);
+          tx.create(db.collection("_stockMovements").doc(),{productId:row.id,title:p.title,before:p.stock,after:change.stock,
+            delta:counts.get(row.id),reason:"Order cancelled",orderId:r.id,createdAt:stamp()});
+        }
       }
+      if (update.status && update.status !== order.status)
+        update.history=addHistory(order,update.status,update.rejectionReason || "");
       tx.update(r, update);
       audit(tx, db, stamp, uid, "order.manage", r.id);
     }
@@ -343,15 +372,44 @@ async function orderAction(data, uid) {
 }
 async function storeAction(d, token, ip) {
   const uid = token?.uid;
-  const privileged = adminActions.has(d.action) || ["manage","deleteOrder"].includes(d.action) ||
+  const privileged = d.action === "studioInvoiceIssue" || cmsActions.has(d.action) || financeActions.has(d.action) || ["studioReturns","studioResolveReturn"].includes(d.action) || studioActions.has(d.action) || adminActions.has(d.action) || ["manage","deleteOrder"].includes(d.action) ||
     (newsletterActions.has(d.action) && d.action !== "unsubscribe");
   if (privileged && !token?.email_verified)
     throw new HttpsError("permission-denied", "Verify your administrator email before using Studio.");
   if (uid && (await ref("users", uid).get()).data()?.archived)
     throw new HttpsError("permission-denied", "Account access is disabled.");
+  if (invoiceActions.has(d.action)) {
+    if (!uid) throw new HttpsError("unauthenticated","Sign in to continue.");
+    await limit(uid+":"+d.action,60);
+    return invoiceAction(d,uid,{db,ref,stamp,verified:!!token.email_verified});
+  }
+  if (cmsActions.has(d.action)) {
+    if (!uid) throw new HttpsError("unauthenticated","Sign in to continue.");
+    await limit(uid+":"+d.action,60);
+    return cmsAction(d,uid,{db,ref,stamp});
+  }
+  if (financeActions.has(d.action)) {
+    if (!uid) throw new HttpsError("unauthenticated","Sign in to continue.");
+    await limit(uid+":"+d.action,60);
+    return financeAction(d,uid,{db,ref,stamp});
+  }
+  if (["studioReturns","studioResolveReturn"].includes(d.action)) {
+    if (!uid) throw new HttpsError("unauthenticated","Sign in to continue.");
+    await limit(uid+":"+d.action,60);
+    return returnsAction(d,uid,{db,ref,stamp});
+  }
+  if (studioActions.has(d.action)) {
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in to continue.");
+    await limit(uid + ":" + d.action, 60);
+    const result = await studioAction(d, uid, { db, ref, stamp, auth });
+    if (["studioSecurity","studioOrderNotes","studioProductExport","studioStockHistory","studioRoles"].includes(d.action))
+      await db.collection("_adminAudit").add({ actor: uid, action: d.action,
+        target: validId(d.id) ? d.id : "studio", createdAt: stamp() });
+    return result;
+  }
   if (adminActions.has(d.action)) {
     const result = await adminAction(d, uid, { db, ref, stamp, auth });
-    if (["adminDashboard","adminExport","adminCustomers","adminCustomerHistory","adminListStaff","adminAudit"].includes(d.action))
+    if (["adminDashboard","adminExport","adminCustomers","adminCustomerExport","adminCustomerHistory","adminListStaff","adminAudit"].includes(d.action))
       await db.collection("_adminAudit").add({ actor: uid, action: d.action,
         target: d.action === "adminCustomerHistory" && validId(d.id) ? d.id : "studio", createdAt: stamp() });
     return result;
@@ -360,7 +418,9 @@ async function storeAction(d, token, ip) {
     if (d.action === "unsubscribe") await limit("unsubscribe:" + ip, 30);
     else {
       const profile = uid && (await ref("users", uid).get()).data();
-      requirePermission(profile, "campaigns");
+      const op=d.action==="newsletterSave" ? (d.id?"edit":"create") :
+        ["newsletterConnect","newsletterDisconnect","newsletterTest","newsletterStart","newsletterStep"].includes(d.action) ? "edit" : "view";
+      requirePermission(profile, "campaigns",op);
       await limit(uid + ":" + d.action,
         d.action === "newsletterStep" ? 120 : ["newsletterTest", "newsletterConnect", "newsletterDisconnect"].includes(d.action) ? 3 : 30);
       if (["newsletterStatus","newsletterList","newsletterDraft","newsletterTest"].includes(d.action))
@@ -375,7 +435,7 @@ async function storeAction(d, token, ip) {
     return result;
   }
   check(
-    ["quote", "place", "proof", "receipt", "review", "manage", "subscribe", "deleteOrder"].includes(d.action),
+    ["quote", "place", "proof", "receipt", "review", "manage", "subscribe", "deleteOrder", "requestReturn"].includes(d.action),
     "Invalid request.",
   );
   if (d.action === "subscribe") {
@@ -389,6 +449,7 @@ async function storeAction(d, token, ip) {
   }
   if (!uid) throw new HttpsError("unauthenticated", "Sign in to continue.");
   await limit(uid + ":" + d.action, d.action === "place" ? 6 : d.action === "proof" ? 10 : 30);
+  if (d.action === "requestReturn") return requestReturn(d,uid,{db,ref,stamp});
   if (d.action === "proof") return await submitReceipt(db, ref, d, uid, stamp);
   if (d.action === "receipt") return await readReceipt(ref, d, uid);
   if (d.action === "deleteOrder")

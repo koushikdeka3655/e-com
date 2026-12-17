@@ -14,7 +14,8 @@ process.env.FIRESTORE_EMULATOR_HOST = "127.0.0.1:8180";
 process.env.FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099";
 const app = initializeApp({ projectId: "demo-velora" });
 const db = getFirestore(app);
-execFileSync(process.execPath, ["journey-build.test.js"], {stdio:"inherit"});
+if (process.env.VELORA_JOURNEY_PREBUILT !== "1")
+  execFileSync(process.execPath, ["journey-build.test.js"], {stdio:"inherit"});
 const server = await preview({
   configFile: false,
   build: {outDir:"node_modules/.vite-journey-build"},
@@ -133,9 +134,12 @@ try {
   await studio.click(".admin-sidebar a[href='/admin/orders']");
   const manage = studio.locator('[data-edit-prod="' + cod + '"]');
   await manage.click();
-  await studio.selectOption("#shipment [name=status]", "Delivered");
-  await studio.click("#shipment button[type=submit]");
-  await expect(studio.locator("dialog")).toBeHidden();
+  for (const status of ["Confirmed","Processing","Packed","Shipped","Out for delivery","Delivered"]) {
+    await studio.selectOption("#shipment [name=status]", status);
+    await studio.click("#shipment button[type=submit]");
+    await expect(studio.locator("dialog")).toBeHidden();
+    if(status!=="Delivered") await manage.click();
+  }
   await manage.click();
   await studio.click("#open-payment");
   await studio.check("#cash-collected");
