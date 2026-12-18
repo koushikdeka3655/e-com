@@ -33,7 +33,7 @@ export function decryptGmail(data, secret) {
     return gmailCredentials(config.user, config.password);
   } catch { fail("Gmail connection could not be decrypted. Connect Gmail again."); }
 }
-async function readSender(ref, secret) {
+export async function readSender(ref, secret) {
   const saved = (await ref("_mailConfig", "gmail").get()).data();
   if (!saved) return environmentSender();
   if (saved.disabled) return null;
@@ -128,6 +128,19 @@ async function deliver(to, letter, token, config) {
       from: { name: "VELORA", address: config.user }, to,
       replyTo: config.user, subject: letter.subject, text: letter.body + footer,
     });
+    if (!result.accepted?.length) throw Error("Delivery not accepted");
+  } finally { transport.close(); }
+}
+export async function deliverSystemMail(to, letter, config) {
+  const { default: nodemailer } = await import("nodemailer");
+  const transport = nodemailer.createTransport({
+    host: "smtp.gmail.com", port: 465, secure: true,
+    auth: { user: config.user, pass: config.password },
+    connectionTimeout: 12000, greetingTimeout: 12000, socketTimeout: 15000,
+  });
+  try {
+    const result = await transport.sendMail({ from: { name: "VELORA Security", address: config.user },
+      to, subject: letter.subject, text: letter.body });
     if (!result.accepted?.length) throw Error("Delivery not accepted");
   } finally { transport.close(); }
 }

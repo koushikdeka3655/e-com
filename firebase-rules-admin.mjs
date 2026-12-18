@@ -20,7 +20,7 @@ export function securityCases() {
     request:{method,path:path(p),...(auth ? {auth:{uid,token:{email_verified:true}}} : {}),...extra},
     ...(auth ? {functionMocks:mocks} : {})});
   const privatePaths=['_stores','_adminAudit','_receipts','_productCosts','_productDrafts','_rulesLocks',
-    '_rulesDeployments','_studioRoles','_financeState','_invoiceSequences','_limits'];
+    '_rulesDeployments','_rulesExpiryAlerts','_rulesExpiryMonitor','_studioRoles','_financeState','_invoiceSequences','_limits'];
   return [make('get','products/probe',false,'ALLOW'),make('get','users/'+uid,true,'ALLOW'),
     make('get','users/other',true),make('get','users/other',false),make('create','users/other',false),
     make('create','users/'+uid,true,'DENY',{resource:{data:{uid,email:'probe@example.test',role:'super_admin',name:'Probe',addresses:[]}}}),
@@ -32,7 +32,7 @@ export function securityCases() {
     ...privatePaths.map(p=>make('get',p+'/probe',true))];
 }
 
-export async function rulesAction(d, uid, {db,ref,stamp,token,credential,clientEmail,fetcher=fetch}) {
+export async function rulesAction(d, uid, {db,ref,stamp,token,credential,clientEmail,cronConfigured=false,fetcher=fetch}) {
   requireSuper((await ref('users',uid).get()).data());
   if (!credential) fail('failed-precondition','Firebase Rules management is unavailable in this environment.');
   let access;
@@ -71,7 +71,10 @@ export async function rulesAction(d, uid, {db,ref,stamp,token,credential,clientE
   if (d.action==='rulesGet') {
     const r=await current();
     const history=(await db.collection('_rulesDeployments').orderBy('createdAt','desc').limit(15).get()).docs.map(x=>({id:x.id,...x.data(),createdAt:x.data().createdAt?.toMillis?.() || 0}));
-    return {ruleset:r.rulesetName,source:await sourceOf(r.rulesetName),history};
+    const monitor=(await ref('_rulesExpiryMonitor','status').get()).data();
+    return {ruleset:r.rulesetName,source:await sourceOf(r.rulesetName),history,
+      expiryMonitor:{configured:cronConfigured,state:monitor?.state || 'pending',
+        checkedAt:monitor?.checkedAt?.toMillis?.() || 0}};
   }
   if (d.action==='rulesValidate') return validate(d.source);
   if (!['rulesPublish','rulesRollback'].includes(d.action)) fail('invalid-argument','Unknown rules action.');

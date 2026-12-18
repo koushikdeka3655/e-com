@@ -1,6 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
+  "schedules": {
+    "firestore-rules-expiry": {
+      "schedule": "15 0 * * *",
+      "path": "/api/rules-expiry-check",
+      "requestMethod": "GET"
+    }
+  },
   "builds": [
     {
       "src": "store.cjs",
@@ -20,6 +27,7 @@
       },
       "continue": true
     },
+    { "src": "/api/rules-expiry-check", "dest": "/store.cjs?rulesExpiry=1" },
     { "src": "/api/store", "dest": "/store.cjs" },
     { "src": "/assets/(.*)", "headers": { "Cache-Control": "public,max-age=31536000,immutable" }, "continue": true },
     { "src": "/(.*)\\.webp", "headers": { "Cache-Control": "public,max-age=3600,stale-while-revalidate=86400" }, "continue": true },

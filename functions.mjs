@@ -12,6 +12,7 @@ import { stockChange } from "./stock.js";
 import { studioActions, studioAction } from "./studio-services.mjs";
 import { adminActions, adminAction, requirePermission, requireSuper, audit } from "./admin-access.mjs";
 import { rulesActions, rulesAction } from "./firebase-rules-admin.mjs";
+import { checkRulesExpiry, validCronAuthorization } from "./rules-expiry.mjs";
 
 // Parse only server-side configuration. Vercel and dotenv can preserve
 // escaped newlines differently when pasting a multi-line service key.
@@ -96,6 +97,34 @@ const ref = (group, id) => {
   check(validId(id), "Invalid reference.");
   return db.collection(group).doc(id);
 };
+// Vercel calls this route with CRON_SECRET. No browser session can invoke it.
+export async function rulesExpiryHandler(req, res) {
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    res.statusCode = 405;
+    return res.end(JSON.stringify({ ok: false }));
+  }
+  if (!validCronAuthorization(req.headers.authorization, process.env.CRON_SECRET)) {
+    res.statusCode = 401;
+    return res.end(JSON.stringify({ ok: false }));
+  }
+  try {
+    await connect();
+    const result = await checkRulesExpiry({
+      db, ref, stamp, auth, credential: rulesCredential, secret: configuration()?.privateKey,
+    });
+    await ref("_rulesExpiryMonitor", "status").set({ ...result, checkedAt: stamp(), state: "ok" }, { merge: true });
+    return res.end(JSON.stringify({ ok: true, ...result }));
+  } catch (error) {
+    console.error("Firebase rules expiry check failed", error.code || error.name);
+    if (db) await ref("_rulesExpiryMonitor", "status").set({ checkedAt: stamp(), state: "failed" }, { merge: true }).catch(() => {});
+    res.statusCode = 503;
+    return res.end(JSON.stringify({ ok: false }));
+  }
+}
 async function limit(key, maximum) {
   const r = ref("_limits", hash(key));
   await db.runTransaction(async (tx) => {
@@ -385,7 +414,8 @@ async function storeAction(d, token, ip) {
     if (!uid) throw new HttpsError("unauthenticated", "Sign in to continue.");
     requireSuper((await ref("users",uid).get()).data());
     await limit(uid+":"+d.action, d.action === "rulesGet" ? 30 : d.action === "rulesValidate" ? 10 : 3);
-    return rulesAction(d,uid,{db,ref,stamp,token,credential:rulesCredential,clientEmail:rulesClientEmail});
+    return rulesAction(d,uid,{db,ref,stamp,token,credential:rulesCredential,clientEmail:rulesClientEmail,
+      cronConfigured:typeof process.env.CRON_SECRET === "string" && process.env.CRON_SECRET.length >= 32});
   }
   if (invoiceActions.has(d.action)) {
     if (!uid) throw new HttpsError("unauthenticated","Sign in to continue.");

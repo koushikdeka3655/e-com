@@ -11,6 +11,12 @@ export async function rulesPage() {
   }
   const body=`<p>Manage the default Cloud Firestore security rules for this Firebase project. Publishing affects all clients using this database.</p>
     <p class="panel-box">Review changes carefully. Validation checks syntax and selected access scenarios. It cannot prove every rule is safe. Changes may take several minutes to propagate.</p>
+    <section class="panel-box"><h2>Expiry email alerts</h2>
+      <p>${!live.expiryMonitor?.configured ? 'Schedule secret is not configured.' :
+        live.expiryMonitor.state === 'failed' ? 'Last check failed. Check Vercel function logs and Gmail connection.' :
+        live.expiryMonitor.checkedAt ? 'Last check: ' + esc(new Date(live.expiryMonitor.checkedAt).toLocaleString()) :
+        'Waiting for the first scheduled check.'}</p>
+      <p>Daily checks alert verified Super Admin emails up to 3 days before a direct timestamp.date cutoff.</p></section>
     <label>Firestore rules source<textarea id="rules-source" class="rules-source" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off">${esc(live.source)}</textarea></label>
     <div class="row rules-actions"><button class="btn outline" id="validate-rules">Validate rules</button>
       <button class="btn" id="publish-rules" disabled>Publish live rules</button>

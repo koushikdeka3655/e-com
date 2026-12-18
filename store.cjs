@@ -7,7 +7,10 @@ module.exports = async function store(req, res) {
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("X-Content-Type-Options", "nosniff");
   try {
-    const { default: handle } = await import("./functions.mjs");
+    const { default: handle, rulesExpiryHandler } = await import("./functions.mjs");
+    const url = new URL(req.url, "http://localhost");
+    if (url.pathname === "/api/rules-expiry-check" || url.searchParams.get("rulesExpiry") === "1")
+      return await rulesExpiryHandler(req, res);
     return await handle(req, res);
   } catch (error) {
     // No environment variables, request data or credentials in the log.

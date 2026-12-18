@@ -210,6 +210,31 @@ Checkout uses your existing Firebase Authentication and Cloud Firestore project 
 - [API check](https://e-com-tau-beige.vercel.app/api/store) kholein. **Store API connected** ka matlab hai server Firestore ki store settings padh sakta hai. Ye payment ya database write test nahi hai. Agar homepage ya 404 mile to deployment aur root `vercel.json` check karein. Credential error par JSON aur environment verify karke redeploy karein. Firestore access error par project, IAM role aur `settings/store` document check karein.
 - [Store settings](https://e-com-tau-beige.vercel.app/admin/settings) mein bank se registered UPI ID aur merchant name verify karein. COD, GST, delivery charges, PIN codes aur coupons check karein. [Payment Verification](https://e-com-tau-beige.vercel.app/admin/payments) mein bank credit match karne ke baad hi approval dein.
 
+### Firebase Rules expiry email alerts
+
+The Super Admin **Firebase Rules** page shows the last scheduled check. The
+production Vercel schedule checks the live default Firestore rules daily at
+00:15 UTC (05:45 India time, subject to scheduler jitter). When a direct
+`request.time < timestamp.date(year, month, day)` condition is within 72 hours,
+the server emails active Super Admin accounts with verified Firebase Auth
+emails. Reversed comparisons and inclusive upper bounds are also recognized.
+Each cutoff and recipient is notified once. Failed deliveries can retry on
+later daily checks, up to three attempts.
+
+Firestore rules have no built-in expiry. This monitor recognizes explicit
+literal date comparisons, including conditions scoped to individual paths.
+It cannot infer expiry from arbitrary helper functions, calculated timestamps,
+or external data. Review the affected rules before changing them.
+
+Set a random server-only `CRON_SECRET` of at least 32 characters in Vercel
+Production and redeploy. Vercel sends it as a bearer token to the protected
+schedule endpoint. Configure the existing Gmail connection under **Offer
+campaigns → Gmail connection**, or set `GMAIL_USER` and
+`GMAIL_APP_PASSWORD` in Production. The service account needs Firebase Rules
+read access and Firestore access. Never commit these secrets. Check the
+scheduled run history and the Super Admin Rules page after deployment.
+The monitor sends no email when the live rules contain no recognized cutoff.
+
 ## Hosting and free limits
 
 - Firebase Spark has [Firestore free quotas](https://firebase.google.com/docs/firestore/quotas). One free database per project includes 1 GiB storage, 50,000 reads and 20,000 writes per day, plus other limits. Monitor usage, especially order listeners and receipts. Requests can fail when a quota is exhausted. No automatic paid upgrade is performed.
