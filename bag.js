@@ -23,6 +23,7 @@ import {
 } from "./ui.js";
 import { db, doc, setDoc, serverTimestamp, call, submitProof, checkCheckoutBackend } from "./firebase.js";
 import QRCode from "qrcode";
+import { gatewayPanel, bindGateway } from "./gateway-checkout.js";
 import { price, methods, totals, quote, fields, address, serves, choices } from "./commerce.js";
 import { shelf } from "./catalog.js";
 import { variantFor } from "./stock.js";
@@ -235,7 +236,8 @@ export function checkout() {
     <h2>Payment</h2><div class="stack" id="payment-options"></div>
     <div id="checkout-readiness" role="status">Checking checkout availability…</div>
     <button type="button" class="under" id="retry-checkout" hidden>Retry connection</button>
-    <p id="upi-note" hidden>Place your order to see the QR code for the final amount. After paying, upload a screenshot for manual verification.</p>
+    <p id="upi-note" hidden></p>
+    <small id="payment-email-note" hidden>Once payment is confirmed, we’ll email your receipt to ${esc(s.user.email)}.</small>
     </form><div id="order-cost" aria-live="polite">${summary(true)}</div></div>`,
     "01 Bag  /  02 Delivery & payment  /  03 Confirmation",
   );
@@ -244,7 +246,7 @@ function updateCheckout() {
   const t = estimate();
   const chosen = $("#payment-options :checked")?.value;
   const cod = s.store.codEnabled !== false;
-  const upi = t.totalAmount > 0 && /^[\w.-]+@[\w.-]+$/.test(s.store.upiId || "");
+  const upi = t.totalAmount > 0 && ($("#checkout-form").dataset.gateway === "yes" || /^[\w.-]+@[\w.-]+$/.test(s.store.upiId || ""));
   const payOnline = upi && (!cod || chosen === "UPI");
   $("#delivery-options").innerHTML = methods(s.store)
     .map(
@@ -266,9 +268,13 @@ function updateCheckout() {
 }
 function updatePaymentLabel() {
   const upi = $("#pay-opt-upi")?.checked;
+  const automatic = $("#checkout-form").dataset.gateway === "yes";
+  $("#upi-note").textContent = automatic
+    ? "Pay by UPI with Razorpay after placing your order. Payment is verified automatically."
+    : "Place your order to see the QR code for the final amount. After paying, upload a screenshot for manual verification.";
   $("#upi-note").hidden = !upi;
   $('[form="checkout-form"]').textContent =
-    (upi ? "Place order & show QR" : "Place order") + " · " + money(estimate().totalAmount);
+    (upi ? automatic ? "Place order & pay" : "Place order & show QR" : "Place order") + " · " + money(estimate().totalAmount);
 }
 
 // Retry a lost response using the same ID, without storing contact details.
@@ -294,8 +300,10 @@ export function bindCheckout() {
     $("#checkout-readiness").textContent = "Checking checkout availability…";
     updateCheckout();
     try {
-      await checkCheckoutBackend();
+      const methods = await checkCheckoutBackend();
       if (!f.isConnected) return;
+      f.dataset.gateway = methods?.automaticUpi ? "yes" : "no";
+      $("#payment-email-note").hidden = !methods?.receiptEmail || !s.user.email;
       f.dataset.backend = "ready";
       $("#checkout-readiness").textContent = "";
     } catch (error) {
@@ -376,6 +384,7 @@ export function bindCheckout() {
 
 const merchant = (o) => o.merchantName || s.store.merchantName || s.store.storeName || "VELORA";
 export function proof(o) {
+  if (o.paymentGateway === "razorpay") return gatewayPanel(o);
   const retry = o.paymentStatus === "Rejected";
   const pay = `<div class="stack panel-box upi-pay">
     <div><span class="kicker">01 / Pay once</span><h2>Pay ${money(o.totalAmount)} via UPI</h2></div>
@@ -417,6 +426,7 @@ export function proof(o) {
   </form></section>`;
 }
 export function bindProof(o) {
+  if (o.paymentGateway === "razorpay" && $("#gateway-pay")) return bindGateway(o);
   const f = $("#proof");
   if (!f) return;
   if ($("#upi-qr-canvas")) bindQr(o);

@@ -92,6 +92,7 @@ export async function checkCheckoutBackend() {
     const code = body?.error?.status;
     throw Error(supportCodes.has(code) ? code : "HTTP_" + response.status);
   }
+  return { automaticUpi: body.automaticUpi === true, receiptEmail: body.receiptEmail === true };
 }
 const supportCodes = new Set([
   "API_STARTUP",

@@ -68,7 +68,7 @@ export async function normalizeReceipt(encoded) {
 function canSubmit(order, uid) {
   check(
     order?.userId === uid &&
-      order.paymentMethod === "UPI" &&
+      order.paymentMethod === "UPI" && !order.paymentGateway &&
       order.status === "Pending" &&
       ["Awaiting payment", "Rejected"].includes(order.paymentStatus),
     "This order is not awaiting a payment screenshot. Check your order status.",

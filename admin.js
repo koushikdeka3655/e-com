@@ -574,6 +574,8 @@ function paymentList(orders) {
     <div><strong>${money(o.totalAmount)}</strong> · ${esc(o.paymentMethod)}
         <small>${esc(o.paymentMethod === "UPI" ? submitted(o) : o.status)}</small>
         ${o.utrNumber ? `<small>Ref. ${esc(o.utrNumber)}</small>` : ""}
+        ${o.paymentGateway ? `<small>Razorpay · ${esc(o.gatewayPaymentId || o.gatewayOrderId || "Awaiting checkout")}</small>` : ""}
+        ${o.paymentException ? '<strong class="payment-due">Check payment after cancellation</strong>' : ""}
       </div>
       <div><span class="${needsReview(o) || canCollect(o) ? "payment-due" : ""}">${esc(paymentStatus(o))}</span>
         ${isClosed(o) && o.paymentMethod !== "COD" ? `<small>${esc(o.status)}</small>` : ""}
@@ -698,10 +700,12 @@ function paymentDetails(o) {
     ...(o.paymentMethod === "UPI"
       ? [
           ["Payee", [o.merchantName, o.upiId].filter(Boolean).join(" · ")],
-          ["Transaction reference", o.utrNumber],
-          ["Submitted", submitted(o)],
+          ["Transaction reference", o.gatewayPaymentId || o.utrNumber],
+          ...(o.paymentGateway ? [["Razorpay order", o.gatewayOrderId]] : [["Submitted", submitted(o)]]),
+          ...(o.paymentException ? [["Reconcile after cancellation", o.paymentException]] : []),
         ]
       : []),
+    ...(o.receiptEmailStatus ? [["Receipt email", o.receiptEmailStatus]] : []),
     ...(o.rejectionReason ? [["Rejection reason", o.rejectionReason]] : []),
   ];
   modal(
@@ -711,7 +715,7 @@ function paymentDetails(o) {
     <div class="stack">
       <div><h2>${money(o.totalAmount)} · ${esc(o.paymentMethod)}</h2><strong>${esc(paymentStatus(o))}</strong></div>
       <dl>${details.map(([key, value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value || "—")}</dd></div>`).join("")}</dl>
-      ${o.paymentMethod === "UPI" && !hasImage ? "<small>No screenshot submitted.</small>" : ""}
+      ${o.paymentMethod === "UPI" && !o.paymentGateway && !hasImage ? "<small>No screenshot submitted.</small>" : ""}
       ${decisionForm(o)}
       ${can(s.profile,"orders") ? '<button class="under" id="open-order">Manage order</button>' : ""}
     </div>
@@ -1075,6 +1079,7 @@ export async function admin(route) {
               x.shippingAddress?.fullName,
               x.shippingAddress?.phone,
               x.utrNumber,
+              x.gatewayOrderId, x.gatewayPaymentId, x.paymentException,
               x.paymentMethod,
             ]
               .join(" ")

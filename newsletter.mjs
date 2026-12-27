@@ -131,7 +131,7 @@ async function deliver(to, letter, token, config) {
     if (!result.accepted?.length) throw Error("Delivery not accepted");
   } finally { transport.close(); }
 }
-export async function deliverSystemMail(to, letter, config) {
+export async function deliverSystemMail(to, letter, config, senderName = "VELORA Security") {
   const { default: nodemailer } = await import("nodemailer");
   const transport = nodemailer.createTransport({
     host: "smtp.gmail.com", port: 465, secure: true,
@@ -139,7 +139,7 @@ export async function deliverSystemMail(to, letter, config) {
     connectionTimeout: 12000, greetingTimeout: 12000, socketTimeout: 15000,
   });
   try {
-    const result = await transport.sendMail({ from: { name: "VELORA Security", address: config.user },
+    const result = await transport.sendMail({ from: { name: senderName, address: config.user },
       to, subject: letter.subject, text: letter.body });
     if (!result.accepted?.length) throw Error("Delivery not accepted");
   } finally { transport.close(); }

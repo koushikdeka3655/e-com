@@ -155,6 +155,19 @@ let fixtureGmail = "";
 const fixtureStores = [{id:"velora",name:"VELORA"}];
 export async function call(action, d) {
   if (sessionStorage.getItem("fail")) throw Error("Service unavailable.");
+  if (action.startsWith("gateway") && sessionStorage.getItem("gateway")) {
+    const ref = { group: "orders", id: d.id };
+    if (action === "gatewayStart") {
+      setDoc(ref, { gatewayOrderId: "order_fixture" });
+      return { key: "rzp_test_demo", order_id: "order_fixture", amount: 94900, currency: "INR" };
+    }
+    if (action === "gatewayVerify" && d.razorpay_payment_id === "pay_fixture") {
+      setDoc(ref, { gatewayPaymentId: "pay_fixture", paymentStatus: "Payment Verified",
+        status: "Processing", receiptEmailStatus: "Sent" });
+      return { paid: true };
+    }
+    return { paid: false };
+  }
   if (action.startsWith("rules")) {
     if (docs.users.test.role !== "super_admin") throw Error("Super administrator access required.");
     if (action === "rulesGet") return {ruleset:"projects/e-com-198fb/rulesets/test",source:"rules_version = '2';",history:[]};
@@ -282,7 +295,8 @@ export async function call(action, d) {
     userEmail: user.email,
     createdAt: serverTimestamp(),
     status: "Pending",
-    upiId: upi ? docs.settings.store.upiId : null,
+    ...(upi && sessionStorage.getItem("gateway") ? { paymentGateway: "razorpay" } : {}),
+    upiId: upi && !sessionStorage.getItem("gateway") ? docs.settings.store.upiId : null,
     merchantName: upi ? docs.settings.store.merchantName : null,
     paymentStatus: upi ? "Awaiting payment" : "Unpaid – Cash on Delivery",
   };
@@ -294,4 +308,5 @@ window.updateFixture = setDoc;
 
 export async function checkCheckoutBackend() {
   if (sessionStorage.getItem("checkout-offline")) throw Error("FIREBASE_CONFIG");
+  return { automaticUpi: !!sessionStorage.getItem("gateway"), receiptEmail: true };
 }

@@ -61,6 +61,37 @@ async function checkoutItem(page, upi = true) {
   await page.locator(upi ? "#pay-opt-upi" : "#pay-opt-cod").check();
 }
 
+for (const width of [375, 1440]) {
+  test("automatic UPI and login email receipt at " + width + "px", async ({ page }) => {
+    await page.addInitScript(() => {
+      sessionStorage.setItem("gateway", "1");
+      window.Razorpay = class {
+        constructor(options) { this.options = options; }
+        open() {
+          window.checkoutOptions = this.options;
+          if (this.options.order_id === "order_fixture")
+            this.options.handler({ razorpay_payment_id: "pay_fixture" });
+        }
+      };
+    });
+    await start(page, width, "customer");
+    await checkoutItem(page);
+    await expect(page.locator("#upi-note")).toContainText("verified automatically");
+    await expect(page.locator("#payment-email-note")).toContainText("shopper@example.test");
+    await page.locator('[form="checkout-form"]').click();
+    await expect(page.locator("#gateway-pay")).toBeVisible();
+    await expect(page.locator("#proof,#upi-deeplink-btn")).toHaveCount(0);
+    await fits(page, "automatic UPI");
+    await page.locator("#gateway-check").click();
+    await expect(page.locator("#gateway-message")).toContainText("hasn’t been confirmed");
+    await page.locator("#gateway-pay").click();
+    await expect(page.locator("#payment-status")).toContainText("Payment Verified");
+    await expect(page.locator("#order-details")).toContainText("emailed to shopper@example.test");
+    await expect(page.locator("#gateway-pay")).toHaveCount(0);
+    await fits(page, "paid");
+  });
+}
+
 const submitButton = "#proof button[type=submit]";
 async function chooseProof(page, file = "portrait.webp") {
   await page.locator("#proof [name=receipt]").setInputFiles(file);

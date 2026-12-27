@@ -3,7 +3,9 @@ import { createHash } from "node:crypto";
 import { address, check, serves, quote, stages, validId } from "./commerce.js";
 import { submitReceipt, readReceipt } from "./receipts.mjs";
 import { deleteOrder } from "./order-deletion.mjs";
-import { newsletterActions, newsletterAction } from "./newsletter.mjs";
+import { newsletterActions, newsletterAction, readSender } from "./newsletter.mjs";
+import { queueReceipt, sendReceipt, retryReceipts } from "./payment-mail.mjs";
+import { gatewayConfig, gatewayAction, processWebhook, razorpayRequest } from "./razorpay.mjs";
 import { invoiceActions, invoiceAction } from "./studio-invoice.mjs";
 import { cmsActions, cmsAction } from "./studio-cms.mjs";
 import { financeActions, financeAction } from "./studio-finance.mjs";
@@ -97,6 +99,42 @@ const ref = (group, id) => {
   check(validId(id), "Invalid reference.");
   return db.collection(group).doc(id);
 };
+const paymentContext = () => ({
+  db, ref, stamp, auth, secret: configuration()?.privateKey || "demo-velora-newsletter-test",
+  config: gatewayConfig(), request: razorpayRequest,
+});
+
+export async function razorpayWebhook(req, res) {
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    res.statusCode = 405;
+    return res.end('{"ok":false}');
+  }
+  try {
+    const chunks = [];
+    let length = 0;
+    for await (const chunk of req) {
+      length += chunk.length;
+      if (length > 262144) {
+        res.statusCode = 413;
+        return res.end('{"ok":false}');
+      }
+      chunks.push(chunk);
+    }
+    const ctx = { config: gatewayConfig(), connect: async () => {
+      await connect();
+      Object.assign(ctx, paymentContext());
+    } };
+    res.statusCode = await processWebhook(Buffer.concat(chunks), req.headers["x-razorpay-signature"], ctx);
+  } catch {
+    console.warn("Razorpay event could not be reconciled");
+    res.statusCode = 503;
+  }
+  res.end(JSON.stringify({ ok: res.statusCode === 200 }));
+}
+
 // Vercel calls this route with CRON_SECRET. No browser session can invoke it.
 export async function rulesExpiryHandler(req, res) {
   res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -113,6 +151,7 @@ export async function rulesExpiryHandler(req, res) {
   }
   try {
     await connect();
+    await retryReceipts(paymentContext()).catch(() => console.warn("Receipt retry queue unavailable"));
     const result = await checkRulesExpiry({
       db, ref, stamp, auth, credential: rulesCredential, secret: configuration()?.privateKey,
     });
@@ -209,9 +248,10 @@ async function checkout(data, uid, token) {
     check(serves(settings, shippingAddress.pincode), "Delivery is unavailable for this PIN.");
     const paymentMethod = data.paymentMethod,
       upi = paymentMethod === "UPI";
+    const automatic = upi && !!gatewayConfig();
     check(
       upi
-        ? /^[\w.-]+@[\w.-]+$/.test(settings.upiId || "") && amounts.totalAmount > 0
+        ? (automatic || /^[\w.-]+@[\w.-]+$/.test(settings.upiId || "")) && amounts.totalAmount > 0
         : paymentMethod === "COD" && settings.codEnabled !== false,
       "Payment method unavailable.",
     );
@@ -219,7 +259,7 @@ async function checkout(data, uid, token) {
     const merchantName = String(settings.merchantName || settings.storeName || "VELORA").trim();
     if (upi)
       check(
-        merchantName && merchantName.length <= 100 && settings.upiId.length <= 100,
+        merchantName && merchantName.length <= 100 && (automatic || settings.upiId.length <= 100),
         "Check merchant settings.",
       );
     const cart = ref("carts", uid);
@@ -249,7 +289,8 @@ async function checkout(data, uid, token) {
       couponCode: code || null,
       paymentMethod,
       merchantName: upi ? merchantName : null,
-      upiId: upi ? settings.upiId : null,
+      upiId: upi && !automatic ? settings.upiId : null,
+      ...(automatic ? { paymentGateway: "razorpay" } : {}),
       status: "Pending",
       history: [historyEntry("Pending")],
       paymentStatus: upi ? "Awaiting payment" : "Unpaid – Cash on Delivery",
@@ -311,7 +352,7 @@ async function orderAction(data, uid) {
           update.status = "Delivered";
         } else {
           check(
-            order.paymentMethod === "UPI" &&
+            order.paymentMethod === "UPI" && !order.paymentGateway &&
               order.status === "Pending" &&
               order.paymentStatus === "Pending Verification" &&
               (order.proofId || "") === (data.proofId || "") &&
@@ -336,6 +377,8 @@ async function orderAction(data, uid) {
             update.status = "Processing";
           }
         }
+        if (collect || data.decision === "Verified")
+          Object.assign(update, queueReceipt(tx, ref, r.id, stamp));
         update.paymentReviewedBy = uid;
         update.paymentReviewedAt = stamp();
         tx.create(r.collection("paymentReviews").doc(), {
@@ -469,9 +512,15 @@ async function storeAction(d, token, ip) {
     const result = await newsletterAction(d.action, d, {
       db, ref, stamp, secret: configuration()?.privateKey || "demo-velora-newsletter-test",
     });
+    if (["newsletterConnect", "newsletterDisconnect"].includes(d.action)) nextCheck = 0;
     if (uid && ["newsletterConnect","newsletterDisconnect","newsletterSave","newsletterStart","newsletterStep"].includes(d.action))
       await db.runTransaction(async tx => audit(tx, db, stamp, uid, d.action, "newsletter"));
     return result;
+  }
+  if (["gatewayStart", "gatewayCheck", "gatewayVerify"].includes(d.action)) {
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in to continue.");
+    await limit(uid + ":" + d.action, d.action === "gatewayStart" ? 6 : 20);
+    return gatewayAction(d, uid, paymentContext());
   }
   check(
     ["quote", "place", "proof", "receipt", "review", "manage", "subscribe", "deleteOrder", "requestReturn"].includes(d.action),
@@ -493,7 +542,11 @@ async function storeAction(d, token, ip) {
   if (d.action === "receipt") return await readReceipt(ref, d, uid);
   if (d.action === "deleteOrder")
     return await deleteOrder(db, ref, d, uid, stamp, (n) => FieldValue.increment(n));
-  return await (["quote", "place"].includes(d.action) ? checkout(d, uid, token) : orderAction(d, uid));
+  if (["quote", "place"].includes(d.action)) return checkout(d, uid, token);
+  const result = await orderAction(d, uid);
+  if (d.action === "manage" && ["Verified", "Collected"].includes(d.decision))
+    await sendReceipt(d.id, paymentContext());
+  return result;
 }
 const statuses = {
   "invalid-argument": 400,
@@ -530,11 +583,12 @@ async function parseRequest(req) {
 // A phone browser can check deployment and read permissions without
 // creating an order. Share one settings lookup per warm instance for 5 min.
 let nextCheck = 0,
-  readiness;
+  readiness, mailReady;
 async function checkStore() {
   await connect();
   if (Date.now() >= nextCheck) {
     nextCheck = Date.now() + 300000;
+    mailReady = readSender(ref, paymentContext().secret).then(Boolean).catch(() => false);
     readiness = ref("settings", "store")
       .get()
       .then((doc) => doc.exists)
@@ -559,9 +613,11 @@ export default async function handler(req, res) {
   try {
     if (req.method === "GET") {
       await checkStore();
+      const receiptEmail = await mailReady;
       return res.end(
         JSON.stringify({
           status: "Store API connected",
+          automaticUpi: !!gatewayConfig(), receiptEmail,
           message: "Firestore settings are readable. No order or payment was created.",
         }),
       );

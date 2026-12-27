@@ -269,6 +269,7 @@ export function order(id) {
         const key = JSON.stringify([
           o.status,
           o.paymentMethod,
+          o.paymentGateway,
           o.paymentStatus,
           o.proofId,
           o.rejectionReason,
@@ -329,6 +330,7 @@ export function order(id) {
 }
 
 function paymentInfo(o) {
+  if (o.paymentException) return "<p role='alert'>Payment received after cancellation. Contact customer care with your order ID for reconciliation. Don’t pay again.</p>";
   if (["Cancelled", "Refunded"].includes(o.status)) return "";
   if (o.paymentMethod === "COD") {
     if (o.paymentStatus === "Paid") return "<p>Cash payment collected. Thank you.</p>";
@@ -353,6 +355,11 @@ function orderView(o) {
       <strong id="payment-status" role="status">${esc(paymentLabel(o))}</strong>
     </div>
     ${paymentInfo(o)}
+    ${o.gatewayPaymentId ? `<p>Razorpay payment · ${esc(o.gatewayPaymentId)}</p>` : ""}
+    ${o.receiptEmailStatus && ["Payment Verified","Paid"].includes(o.paymentStatus)
+      ? `<p role="status">${o.receiptEmailStatus === "Sent" ? "Payment receipt emailed to " + esc(o.userEmail) + "."
+        : o.receiptEmailStatus === "Queued" ? "Preparing your payment receipt…"
+        : "Payment confirmed. Email receipt " + (o.receiptEmailStatus === "Delayed" ? "delayed." : "unavailable. Contact customer care for a copy.")}</p>` : ""}
     ${o.utrNumber ? `<p>UPI reference · ${esc(o.utrNumber)}</p>` : ""}
     ${o.proofId || o.paymentScreenshot ? '<button id="receipt" class="under">View receipt</button>' : ""}
     <strong>Order status · ${esc(o.status)}</strong>

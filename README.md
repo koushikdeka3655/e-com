@@ -244,6 +244,21 @@ The monitor sends no email when the live rules contain no recognized cutoff.
 
 ## Payment operations
 
+### Automatic UPI and payment receipts
+
+1. Connect the shop's Gmail sender under [Offer campaigns → Gmail connection](https://e-com-tau-beige.vercel.app/admin/campaigns?connect=gmail). Send a test to the shop address. The existing server-side Gmail settings also work. Customers do not need to subscribe to offers. Their inbox and SMS stay private.
+2. On the store's [Razorpay dashboard](https://dashboard.razorpay.com/), enable UPI and automatic capture. Register `https://e-com-tau-beige.vercel.app/api/razorpay-webhook` for `payment.captured` and `order.paid` with a strong, unique webhook secret.
+3. In Vercel, set production-only `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` for this merchant, then redeploy. Keep secrets out of chat, Git and VITE_* variables. The webhook secret must match step 2 and be different from the API secret. Vercel deployments require a live key. Use test keys only with the local Firebase emulators.
+4. Check [store readiness](https://e-com-tau-beige.vercel.app/api/store). `automaticUpi` indicates that credentials are present and `receiptEmail` indicates a configured sender. These flags do not test bank capture or SMTP delivery. Verify a merchant-authorized checkout and receipt before accepting real orders.
+
+New UPI orders use Razorpay when configured. The server matches the gateway order ID, UPI method, exact amount in paise, INR and captured status. The browser callback, a signed webhook and a status check on return all use the same verification path. A pending authorization remains unpaid. If money was debited, use **Check payment status** on the existing order. Reconcile late captures on cancelled orders in Payment Verification. Before removing orders or rotating credentials, reconcile outstanding payments in the Razorpay dashboard.
+
+Payment confirmation queues one receipt for the login email saved at checkout. The server checks that the account still owns that address. Delivery starts on a verified capture, manual UPI approval or confirmed COD collection. The existing authenticated daily rules check retries up to five due emails per run, for up to eight attempts per receipt. A delayed receipt does not change payment status. Confirm sender setup and review receipt status in Payment Verification.
+
+### Direct UPI and cash on delivery
+
+Orders created without gateway credentials keep the existing direct QR and bank review process. Switching to Razorpay does not convert previously reserved orders.
+
 - The server calculates item discounts, coupons, shipping and GST from Firestore. The order, cart clearing and shared stock deduction are one transaction. A retry with the same reference and checkout data returns the existing order. Check order history after network failures.
 - The QR becomes available after the order is reserved. It encodes INR, exact total, payee ID, name and order ID. Refresh uses the same order. Do not pay twice. Reconcile abandoned UPI reservations before cancelling. Cancellation restores stock once.
 - Use JPEG, PNG or WEBP up to 5 MiB and 25 megapixels. Large files are resized for upload. The server verifies the image and stores a metadata-free WebP under 850,000 bytes at `_receipts/{orderId}`. The order contains the proof version and customer details. Only the owner or an administrator can request the current image via the API. Direct Firestore client access is denied. Limit staff access to downloads and define a retention policy for private financial data.
